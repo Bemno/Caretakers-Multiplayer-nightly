@@ -1,13 +1,13 @@
 # Changelog
 
-## 0.2.99-n5 — 2026-12-27
+## 0.2.99-n6 — 2026-12-27
 
-The boat stays calm when the other player drops something inside it, and riding along at full speed works better. Both players need this version.
+Sharks and enemies now go for both players, small creatures stay closer to the same place in both games, and the Multiplayer button opens straight away. Both players need this version.
 
-- Fix: the boat could suddenly tip over and thrash around when the player who wasn't driving dropped a loose item inside the hull, for example a diesel cylinder in the engine room.
-- Fix: the boat no longer jumps several metres for the player riding along when a frame takes long or the driver's game freezes for a moment.
-- Fix: things you carry stay in your hands on deck while the other player drives at full speed. On the stairs they stay much longer than before.
-- Known: a barrel can still slip out of your hands at full speed if your game runs below about 30 fps.
+- Fix: sharks and enemies pick their target the way they do in singleplayer, for both players. A shark now also comes for the player who joined, bites, and lets go when they are back on deck or dead.
+- Fix: small creatures (crawling robots and the like) follow the host's positions, so both players see them in about the same place. Some can still be a few metres off when they are stuck behind something.
+- Fix: pressing Multiplayer in the main menu no longer flashes other windows before ours shows.
+- Change: the mod starts its network program without a command window on Windows. On Linux this is untested, so please tell us if Multiplayer doesn't connect after this update.
 
 ## 0.2.98 — 2026-12-26
 

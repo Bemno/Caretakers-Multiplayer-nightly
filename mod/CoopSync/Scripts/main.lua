@@ -616,7 +616,7 @@ end
 function PP.broken()
     local bad
     pcall(function()
-        if not puppet:IsAlive() then bad = "död" return end
+        if not puppet:IsAlive() and not npc.guestDown then bad = "död" return end
         if puppet.Mesh:IsSimulatingPhysics(FName("None")) then bad = "ragdoll" return end
         local m, l = puppet.Mesh:K2_GetComponentLocation(), puppet:K2_GetActorLocation()
         if (m.X - l.X) ^ 2 + (m.Y - l.Y) ^ 2 + (m.Z - l.Z) ^ 2 > 450 * 450 then bad = "kroppen långt bort" end
@@ -1430,7 +1430,7 @@ local function setRole(r)
         if posReady and realTime() - lastPosSent >= POS_INTERVAL then timed("pos", sendOwnPosition) end
         placePuppet()
         animateFrame()
-    end) boat.addFrame(npc.frame) boat.addFrame(function() drone.frame(puppet) end) boat.addFrame(require("bear").frame) boat.addFrame(props.frame) boat.addFrame(vehicles.frame) boat.addFrame(power.frame) boat.addFrame(require("deckcarry").frame) boat.addFrame(machines.frame) end
+    end) boat.addFrame(npc.frame) boat.addFrame(swarms.frame) boat.addFrame(function() drone.frame(puppet) end) boat.addFrame(require("bear").frame) boat.addFrame(props.frame) boat.addFrame(vehicles.frame) boat.addFrame(power.frame) boat.addFrame(require("deckcarry").frame) boat.addFrame(machines.frame) end
     require("deckcarry").init(log, realTime, boat, props, npc, localPC)
     weather.init(net, log, localPC, realTime, props, console, r == "host")
     ocean.init(net, log, localPC, realTime, props, r == "host")

@@ -193,6 +193,15 @@ local function shownDialog()
     end
 end
 
+-- The Options window shows the game's own settings until ours are drawn in it, so it stays
+-- unseen that long: pressing Multiplayer looked like jumping between windows (user 2026-12-27).
+function M.veil(on)
+    if not on and not win.veiled then return end
+    local d = shownDialog()
+    if d then pcall(function() d:SetRenderOpacity(on and 0 or 1) end) end
+    win.veiled = on and d ~= nil or nil
+end
+
 local function ownDialog()
     if not win.addr then return nil end
     local d = shownDialog()
@@ -1075,6 +1084,22 @@ local function onActivated(widget)
     if ok and a and ours[a] ~= nil then addClick(a, "händelse") end
 end
 
+-- Developer maps opens inside the press itself (see renderMain) and shutCheat closes it a
+-- tick later; unseen from the start it never flashes by.
+local function afterActivated(ctx, widget)
+    pcall(onActivated, type(widget) == "userdata" and widget or ctx)
+    local pressed = false
+    -- After a call the second value can be what it returned instead of a button.
+    for _, w in ipairs({ ctx, type(widget) == "userdata" and widget or nil }) do
+        local ok, a = pcall(function() local o = w:get() return type(o) == "userdata" and o:GetAddress() end)
+        pressed = pressed or ok and a == mpAddr
+    end
+    if not (pressed and mpAddr) then return end
+    for _, w in ipairs(FindAllOf("BP_Dialog_Cheat_Maps_C") or {}) do
+        if w:IsValid() and isLive(w) then w:SetRenderOpacity(0) end
+    end
+end
+
 local function hook()
     if hooked then return end
     hooked = true
@@ -1092,7 +1117,7 @@ local function hook()
     for _, path in ipairs(paths) do
         local ok, err = pcall(RegisterHook, path,
             function(ctx, widget) if widget then pcall(onActivated, widget) else pcall(onActivated, ctx) end end,
-            function(ctx, widget) if widget then pcall(onActivated, widget) else pcall(onActivated, ctx) end end)
+            function(ctx, widget) pcall(afterActivated, ctx, widget) end)
         log("menyhook %s: %s", path, ok and "ok" or tostring(err))
     end
 end
@@ -1222,10 +1247,12 @@ local function window(menu, wanted)
         if not win.openedAt or os.time() - win.openedAt >= 3 then
             win.openedAt = os.time()
             local ok, err = pcall(function() menu.OptionsBtn:Click() end)
+            M.veil(true)
             log("meny: öppnar rutan (%s)", ok and "ok" or tostring(err))
         end
         return nil
     end
+    if not wanted then M.veil(false) end
     if not wanted and d then
         pcall(function() d.BackBtn:Click() end)
         win.addr, win.tab, win.sig = nil, nil, nil
@@ -1264,6 +1291,7 @@ function M.tick()
     local menu = findMenu(win.addr ~= nil or win.openedAt ~= nil)
     friends.setActive(menu ~= nil and (page == "join" or page == "options" or page == "friend"))
     if not menu then
+        M.veil(false)
         mainRendered, win.addr, win.openedAt, win.tab, win.sig = nil, nil, nil, nil, nil
         return
     end
@@ -1286,7 +1314,7 @@ function M.tick()
         local d = ownDialog()
         if d then showHelp(d, win.help) end
     end
-    if os.clock() - lastCheck < 0.25 and #q == 0 then return end
+    if os.clock() - lastCheck < 0.25 and #q == 0 and not win.openedAt then return end
     lastCheck = os.clock()
     if menu:GetAddress() ~= mainRendered then
         local ok, err = pcall(renderMain, menu)
@@ -1333,6 +1361,7 @@ function M.tick()
     else
         showHelp(d, win.help)
     end
+    M.veil(false)
 end
 
 return M

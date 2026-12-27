@@ -8,6 +8,7 @@
 //   CoopNativeWrites()   -> says that the mod writes its lines to the ring now
 //   CoopNativeTime()     -> microseconds, for measuring
 //   CoopNativeFnv(text)  -> its 32-bit FNV-1a hash, as net.lua folds it
+//   CoopNativeStartCoopnet(arguments) -> true when the mod's coopnet.exe was started
 //   CoopNativeSaveDump("<save address>|<character id>[|<mode>]") -> text: read only,
 //                          what a UVoyageSaveGame holds for the character
 //                          (savedump.hpp, docs/guest-inventory-in-save.md)
@@ -202,6 +203,44 @@ namespace
         return 1;
     }
 
+    // Only the coopnet.exe of this mod folder. Lua's os.execute goes through cmd.exe, whose
+    // console window flashes by.
+    int start_coopnet(const Lua& lua)
+    {
+        std::wstring args;
+        if (lua.is_string())
+        {
+            const auto text = lua.get_string();
+            const int n = MultiByteToWideChar(CP_ACP, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
+            args.resize(static_cast<size_t>(n));
+            MultiByteToWideChar(CP_ACP, 0, text.data(), static_cast<int>(text.size()), args.data(), n);
+        }
+        HMODULE self{};
+        wchar_t path[1024]{};
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCWSTR>(&start_coopnet), &self);
+        const DWORD length = self ? GetModuleFileNameW(self, path, 1024) : 0;
+        std::wstring exe{path, length < 1024 ? length : 0};
+        bool started = false;
+        for (int i = 0; i < 2; ++i) exe.resize(exe.find_last_of(L'\\') == std::wstring::npos ? 0 : exe.find_last_of(L'\\'));
+        if (!exe.empty())
+        {
+            exe += L"\\coopnet\\coopnet.exe";
+            std::wstring command = L"\"" + exe + L"\" " + args;
+            STARTUPINFOW info{};
+            info.cb = sizeof(info);
+            PROCESS_INFORMATION process{};
+            started = CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &info, &process) != 0;
+            if (started)
+            {
+                CloseHandle(process.hThread);
+                CloseHandle(process.hProcess);
+            }
+        }
+        lua.set_bool(started);
+        return 1;
+    }
+
     // mode: "" the character and the largest records; "classes" how many
     // records each class has; "c:<index>,<index>" the records of those classes;
     // "x:<id>,<id>" the raw blobs of those records, as hex.
@@ -314,6 +353,7 @@ namespace
             lua.register_function("CoopNativeWrites", &writes);
             lua.register_function("CoopNativeTime", &time);
             lua.register_function("CoopNativeFnv", &fnv);
+            lua.register_function("CoopNativeStartCoopnet", &start_coopnet);
             lua.register_function("CoopNativeSaveDump", &save_dump);
             // A new start of the Lua mod: its handles were for the one before.
             coopsync::objects::reset();

@@ -475,8 +475,13 @@ function M.startCoopnet()
     local f = io.open(COOPNET, "rb")
     if not f then log("coopnet.exe saknas") status("no_coopnet") return end
     f:close()
-    local cmd = string.format('start "" /B "%s" --watchgame --dir "%s" --dll "%s"', COOPNET, ioDir:sub(1, -2), STEAM_DLL)
-    local ok, err = pcall(os.execute, cmd)
+    local args = string.format('--watchgame --dir "%s" --dll "%s"', ioDir:sub(1, -2), STEAM_DLL)
+    if type(CoopNativeStartCoopnet) == "function" then
+        local okN, started = pcall(CoopNativeStartCoopnet, args)
+        if okN and started then log("startar coopnet: ok (utan fönster)") return end
+        log("coopnet startar inte utan fönster: %s", tostring(started))
+    end
+    local ok, err = pcall(os.execute, string.format('start "" /B "%s" %s', COOPNET, args))
     log("startar coopnet: %s", ok and "ok" or tostring(err))
 end
 

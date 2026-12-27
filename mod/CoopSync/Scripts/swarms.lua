@@ -14,11 +14,11 @@
 -- guest that vanished while KillCounters rose was taken for a kill; the counter
 -- rises 0.2 for any death (night swarm dying by itself too), and the host's
 -- creatures died in batches with no hit: monsters "died of one hit" from 2an.
--- The particles move by themselves in each game and cannot be moved from
--- Lua, and the guest's copies died or wandered off on their own (night
--- swarm: 90 at the host, 27 at the guest). So the host's simulation decides:
--- it sends where its particles are twice a second (swp) and the guest kills a
--- copy that is more than DRIFT off, or makes it again when it is missing.
+-- The particles move by themselves in each game, and the guest's copies died
+-- or wandered off on their own (night swarm: 90 at the host, 27 at the guest).
+-- So the host's simulation decides: it sends where its particles are twice a
+-- second (swp) and the guest steers its copies there (M.frame). One more than
+-- DRIFT off, or stuck on the way, is killed and made again, as is one that is missing.
 -- KillParticle from the mod drops no loot.
 -- SpawnParticle only works for a template the handler has registered (the
 -- game does it when something spawns that kind); until then a copy waits.
@@ -103,6 +103,14 @@ local function handler()
 end
 
 local function pathOf(o) return o:GetFullName():match("%S+%s+(%S+)") end
+
+-- A place written into the handler's Particles is put back by the simulation within a
+-- frame, but a velocity written there is used until the creature's own steering has worn
+-- it off in about 0.1 s (bench 2026-12-27, svarmskriv.lua). The key is the index from 0.
+local STEER_FROM, STEER_TO, STEER_GAIN, STEER_MAX, STEER_FRAMES, STEER_LOAD = 80, 40, 2.5, 1500, 3, 16
+local STUCK_FROM, STUCK_SECONDS = 300, 3
+M.steer = {}                  -- guest: host key -> { x, y, z, vx, vy, vz, t }
+M.steerTurn = 0
 
 local function f1(v) return string.format("%.1f", v or 0) end
 local function f4(v) return string.format("%.4f", v or 0) end
@@ -435,6 +443,37 @@ local function guestScan(h)
     end
 end
 
+-- Guest, every frame: each copy off its place gets a velocity towards where the host's is
+-- by now, a few copies at a time.
+function M.frame()
+    if isHost or not next(M.steer) then return end
+    M.steerTurn = (M.steerTurn + 1) % STEER_FRAMES
+    local h = handlerPath and StaticFindObject(handlerPath)
+    if not (h and h:IsValid()) then return end
+    local list, n, t = h.Particles, 0, now()
+    local size = #list
+    for hk, s in pairs(M.steer) do
+        local k = copies[hk]
+        if not k or not lastAround[k] or k >= size or t - s.t > 1.5 then
+            M.steer[hk] = nil
+        elseif k % STEER_FRAMES == M.steerTurn then
+            n = n + 1
+            if n > STEER_LOAD then break end
+            local q = list[k + 1]
+            local l, ahead = q.Location, math.min(t - s.t, 0.7)
+            local dx, dy, dz = s.x + s.vx * ahead - l.X, s.y + s.vy * ahead - l.Y, s.z + s.vz * ahead - l.Z
+            if dx * dx + dy * dy + dz * dz < STEER_TO * STEER_TO then
+                M.steer[hk] = nil
+            else
+                local vx, vy, vz = s.vx + dx * STEER_GAIN, s.vy + dy * STEER_GAIN, s.vz + dz * STEER_GAIN
+                local f = math.min(1, STEER_MAX / math.max(math.sqrt(vx * vx + vy * vy + vz * vz), 1))
+                local v = q.Velocity
+                v.X, v.Y, v.Z = vx * f, vy * f, vz * f
+            end
+        end
+    end
+end
+
 function M.init(netModule, logFn, localPCFn, nowFn, host, puppetFunction)
     net, log, localPC, now, isHost, puppetFn = netModule, logFn, localPCFn, nowFn, host, puppetFunction
 end
@@ -446,6 +485,7 @@ function M.reset()
     eggHits = {}
     spawnerPlaces = {}
     meta, killedAt, remadeAt, lastAround, askedAt = {}, {}, {}, {}, {}
+    M.steer = {}
 end
 
 function M.tick()
@@ -510,8 +550,26 @@ function M.handle(msg)
                         off = math.sqrt((l.X - want.X) ^ 2 + (l.Y - want.Y) ^ 2 + (l.Z - want.Z) ^ 2)
                     end)
                 end
-                if off > DRIFT and now() - (remadeAt[hk] or -100) > REMAKE_GAP then
-                    remadeAt[hk] = now()
+                local last, t = p.at, now()
+                p.at = { x = want.X, y = want.Y, z = want.Z, t = t }
+                if off > STEER_FROM and off <= DRIFT and not p.sleeping then
+                    local dt = last and t - last.t or 0
+                    local g = dt > 0.2 and dt < 3 and 1 / dt or 0
+                    M.steer[hk] = { x = want.X, y = want.Y, z = want.Z, t = t,
+                        vx = last and (want.X - last.x) * g or 0, vy = last and (want.Y - last.y) * g or 0, vz = last and (want.Z - last.z) * g or 0 }
+                end
+                -- Steered but no nearer: it stands behind a rail or the hull (bench 2026-12-27,
+                -- svarmfast.lua), and is made again at its place.
+                local stuck = false
+                if off < STUCK_FROM or off > DRIFT then
+                    p.from = nil
+                elseif not p.from or off < p.from.d - 50 then
+                    p.from = { d = off, t = t }
+                else
+                    stuck = t - p.from.t > STUCK_SECONDS
+                end
+                if (off > DRIFT or stuck) and now() - (remadeAt[hk] or -100) > REMAKE_GAP then
+                    remadeAt[hk], p.from, M.steer[hk] = now(), nil, nil
                     if k then
                         killLocal(h, k)
                         copies[hk], hostOf[k] = nil, nil
