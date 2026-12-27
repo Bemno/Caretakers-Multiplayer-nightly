@@ -1,11 +1,13 @@
 # Changelog
 
-## 0.2.99-n4 — 2026-12-27
+## 0.2.99-n5 — 2026-12-27
 
-You can now walk the boat's stairs while the other player drives. Both players need this version.
+The boat stays calm when the other player drops something inside it, and riding along at full speed works better. Both players need this version.
 
-- Fix: when the other player drove the boat, the stairs pushed you back down or you got stuck on the first step. Going up and down now works like on a boat that stands still, also at full speed.
-- Known: a box or barrel you carry can still slip out of your hands on the stairs while the boat is moving.
+- Fix: the boat could suddenly tip over and thrash around when the player who wasn't driving dropped a loose item inside the hull, for example a diesel cylinder in the engine room.
+- Fix: the boat no longer jumps several metres for the player riding along when a frame takes long or the driver's game freezes for a moment.
+- Fix: things you carry stay in your hands on deck while the other player drives at full speed. On the stairs they stay much longer than before.
+- Known: a barrel can still slip out of your hands at full speed if your game runs below about 30 fps.
 
 ## 0.2.98 — 2026-12-26
 

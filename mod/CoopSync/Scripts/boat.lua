@@ -608,7 +608,11 @@ end
 -- The game's real time falls behind over hitches (about 150 ms per 10 s on the
 -- guest); taken up in one step, the boat jumped 60 cm, so the gap glides up.
 -- One local: the chunk is at Lua's limit of 200.
-local FC = { SLEW = 0.05, RESET = 0.3 }
+-- A frame counts at most 50 ms in the game's time. A game with many frames over that
+-- lost time faster than the glide took it back, and every 2 s the debt passed RESET and
+-- was paid in one step: the boat jumped 3 m (reports 20261227-0a19, -571f, -8899). What
+-- such a frame did not count is added in that frame, where it belongs.
+local FC = { SLEW = 0.05, RESET = 0.3, LONGEST = 0.049 }
 function FC.update()
     local last = FC.t
     FC.t = nil
@@ -629,7 +633,10 @@ function FC.update()
     -- The game's real time starts again with each world; a long hitch is a jump anyway.
     if not FC.off or rt < FC.rt or gap > FC.off + FC.RESET then
         FC.off, FC.winMin, FC.prevMin, FC.winAt, FC.rt = gap, gap, gap, c, rt
+    elseif rt - FC.rt >= FC.LONGEST and FC.wall then
+        FC.off = math.min(gap, FC.off + math.max(0, (c - FC.wall) - (rt - FC.rt)))
     end
+    if rt ~= FC.rt or not FC.wall then FC.wall = c end
     if gap < FC.winMin then FC.winMin = gap end
     if c - FC.winAt > 2 then FC.prevMin, FC.winMin, FC.winAt = FC.winMin, gap, c end
     if gap < FC.off then
@@ -667,6 +674,37 @@ local function sample(key, buf)
     local okF, x, y, yaw = pcall(fitLine, buf, last and math.min(renderT, last.st + 0.3) or renderT)
     if okF and x then p.x, p.y, p.yaw = x, y, yaw end
     return p
+end
+
+-- While the driver's game hangs, its boat stands still, but here it runs on along its
+-- course until the next pose, which then lies up to 2 m behind: the boat was thrown back
+-- (report 20261227-0a19). A pose off the course by more than OFF is reached gradually.
+-- Longer than MAX is a real move.
+M.ease = { OFF = 10, MAX = 600, TAU = 0.6 }
+function M.eased(key, p, buf, t)
+    local E = M.ease
+    local last, first = buf[#buf], buf[#buf]
+    for i = #buf - 1, 1, -1 do
+        if buf[i].st < last.st - FIT_WINDOW then break end
+        first = buf[i]
+    end
+    local span = last.st - first.st
+    local vx, vy = 0, 0
+    if span > 0.15 then vx, vy = (last.x - first.x) / span, (last.y - first.y) / span end
+    local e = E[key]
+    local dt = e and t - e.t
+    if not e or math.abs(dt) > 1 then
+        e = { ex = 0, ey = 0 }
+        E[key] = e
+    else
+        local dx, dy = e.x + vx * dt - p.x, e.y + vy * dt - p.y
+        local d = math.sqrt(dx * dx + dy * dy)
+        local k = math.exp(-math.max(dt, 0) / E.TAU)
+        e.ex, e.ey = e.ex * k, e.ey * k
+        if d > E.MAX then e.ex, e.ey = 0, 0 elseif d > E.OFF then e.ex, e.ey = e.ex + dx, e.ey + dy end
+    end
+    e.x, e.y, e.t = p.x, p.y, t
+    p.x, p.y = p.x + e.ex, p.y + e.ey
 end
 
 function M.rawSample(key, buf, renderT)
@@ -876,6 +914,7 @@ local function follow(key, actor, s)
     s.relaxedAt = t
     local p = sample(key, buf)
     local renderT = FC.now() - clockOffset[key] - RENDER_DELAY
+    M.eased(key, p, buf, renderT)
     local q0 = placedCount.prevRaw
     if q0 then
         if renderT == q0.rt then
@@ -2548,6 +2587,7 @@ function M.reset()
     M.resetCreep()
     M.resetLevel()
     M.ride.key = nil
+    M.ease = { OFF = M.ease.OFF, MAX = M.ease.MAX, TAU = M.ease.TAU }
     lastPlaced, tickMyKey = {}, nil
     movementOff, clockOffset, catchup, orderedBoats, hold, rest, hulls = {}, {}, {}, {}, {}, {}, {}
     boats, lastScan, remote, peerAuthority, described, lastPawnClass, bodies, bodySearch, lastSent = {}, -100, {}, {}, {}, nil, {}, {}, {}

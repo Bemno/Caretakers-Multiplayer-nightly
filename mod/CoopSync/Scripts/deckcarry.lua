@@ -10,7 +10,7 @@ local M = {}
 local native = require("native")
 local alive = require("alive")
 
-local log, now, boat, props, npc
+local log, now, boat, props, npc, localPC
 local prev = {}              -- boat key -> { l, r, t }
 local bodies, fresh = {}, {} -- { comp, key } of loose things on such a boat
 local pass, passAt = nil, -100
@@ -59,6 +59,38 @@ local function followedAt(l)
     local b = props.boatAt(l)
     local key = b and boat.keyOf(b)
     if key and boat.peerControls(key) then return key end
+end
+
+-- The game's grip brakes the held thing against the speed of what the player stands on, and
+-- this copy of the boat has none: the thing trailed 0.15 s of the boat's way behind the hand
+-- and was dropped over 5-9 m/s, on a boat of one's own it stays within 15 cm (bench
+-- 2026-12-27, greppkraft.lua). DRAG is that brake per second; the same is given forward. The
+-- grip's force ends at about 4700 * MassGrabStrength / mass, lifting included: with 0.7 of that
+-- forward a barrel of 60 kg flew ahead of the hand at 4 m/s, with half it is held at 11 m/s.
+-- At 28 frames a second the barrel is dropped anyway, now and then on a boat of one's own too.
+local GRIP = { DRAG = 15, FORCE = 2350, OVER = 250 }
+
+local function grip(comp, key, v, t, dt)
+    local pawn = localPC().Pawn
+    if followedAt(pawn:K2_GetActorLocation()) ~= key then push(comp, v, t, dt) return end
+    local g = pawn:GetComponentByClass(StaticFindObject("/Script/Voyage.PhysicsGrabComponent"))
+    local own, mass = g.MassGrabStrength, math.max(comp:GetMass(), 0.1)
+    local speed = math.sqrt(v.X * v.X + v.Y * v.Y)
+    local addr = comp:GetAddress()
+    local met = given[addr]
+    -- props.lua notices the release some frames late; without the brake the force threw the
+    -- thing forward at 2.4 m/s.
+    local inHand = g.GrabbedComponent:Get()
+    if mass > own or not alive.of(inHand) or inHand:GetAddress() ~= comp:GetAddress() then push(comp, v, t, dt) return end
+    if not met or t - met.at > GAP then push(comp, v, t, dt) end
+    given[addr] = { x = v.X, y = v.Y, at = t }
+    -- The grip brakes only some frames after it took hold: a thing already faster than the
+    -- boat gets less, or it was driven past the hand into the player.
+    local at = comp:GetPhysicsLinearVelocity(FName("None"))
+    local over = speed > 1 and (at.X * v.X + at.Y * v.Y) / speed - speed or 0
+    local share = math.max(0, math.min(1, 1 - over / GRIP.OVER))
+    local k = share * math.min(GRIP.DRAG * speed, GRIP.FORCE * own / mass) * math.min(dt, 0.05) / math.max(speed, 1)
+    comp:AddImpulse({ X = v.X * k, Y = v.Y * k, Z = 0 }, FName("None"), true)
 end
 
 local function scan(t, spots)
@@ -122,8 +154,11 @@ local function run()
     local heldAddr
     if held and alive.of(held) then
         heldAddr = held:GetAddress()
-        local step = steps[followedAt(held:K2_GetComponentLocation()) or ""]
-        if step and loose(held) then push(held, step.v, t, step.dt) end
+        local key = followedAt(held:K2_GetComponentLocation())
+        local step = steps[key or ""]
+        if step and loose(held) then
+            grip(held, key, step.v, t, step.dt)
+        end
     end
     for i = #bodies, 1, -1 do
         local e = bodies[i]
@@ -147,8 +182,8 @@ function M.frame()
     if not ok and not failed then failed = true log("däck-fel: %s", tostring(err)) end
 end
 
-function M.init(logFn, nowFn, boatModule, propsModule, npcModule)
-    log, now, boat, props, npc = logFn, nowFn, boatModule, propsModule, npcModule
+function M.init(logFn, nowFn, boatModule, propsModule, npcModule, localPCFn)
+    log, now, boat, props, npc, localPC = logFn, nowFn, boatModule, propsModule, npcModule, localPCFn
 end
 
 function M.reset() given = {} prev, bodies, fresh, pass, passAt, failed = {}, {}, {}, nil, -100, false end

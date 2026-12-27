@@ -418,7 +418,7 @@ local function fastenOnBoat(a)
     local l = root:K2_GetComponentLocation()
     local b = boatAbove(a)
     if not (b or props.onBoat(l)) then return false end
-    props.weldOnBoat(root, l, b)
+    props.weldOnBoat(root, l, b or props.boatAt(l))
     if not StaticFindObject("/Script/Voyage.Default__VoyageMiscBlueprintFunctionLibrary"):IsPrimitiveWelded(root) then
         for _, e in ipairs(a:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.PrimitiveComponent")) or {}) do
             local okG, c = pcall(function() return e:get() end)

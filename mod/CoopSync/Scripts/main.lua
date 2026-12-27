@@ -1431,7 +1431,7 @@ local function setRole(r)
         placePuppet()
         animateFrame()
     end) boat.addFrame(npc.frame) boat.addFrame(function() drone.frame(puppet) end) boat.addFrame(require("bear").frame) boat.addFrame(props.frame) boat.addFrame(vehicles.frame) boat.addFrame(power.frame) boat.addFrame(require("deckcarry").frame) boat.addFrame(machines.frame) end
-    require("deckcarry").init(log, realTime, boat, props, npc)
+    require("deckcarry").init(log, realTime, boat, props, npc, localPC)
     weather.init(net, log, localPC, realTime, props, console, r == "host")
     ocean.init(net, log, localPC, realTime, props, r == "host")
     swarms.init(net, log, localPC, realTime, r == "host", function() return puppet end)

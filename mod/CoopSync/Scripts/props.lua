@@ -1081,13 +1081,20 @@ end
 M.weldInto = weldInto
 
 -- b: the boat when the caller knows it (a built module hangs on it, at the bow
--- or on a wall outside boatAt's deck box).
+-- or on a wall outside boatAt's deck box). Only a built module is welded: a loose thing
+-- welded into the hull can throw the boat (see watch).
 function M.weldOnBoat(comp, l, b)
+    local built = b ~= nil
     b = b or deckBoat(l, comp:GetOwner())
     local hull = b and hullOf(b)
     if not hull then
         -- Frozen over the deck but resting on the quay: it lies there like any drop.
         pcall(function() comp:SetSimulatePhysics(true) end)
+        return
+    end
+    if not built then
+        fastenWithoutWeld(comp, hull)
+        log("fryst släpp fäst på båten utan svetsning")
         return
     end
     local attached, welded = weldInto(comp, hull)
@@ -1274,19 +1281,17 @@ local function watchTick(id, w)
     -- Attached with welding, like the game's own welded crates. WeldPrimitive
     -- welded its second argument into the first: the boat into the crate.
     -- A loose piece is only fastened: a heap in the hold, welded piece by piece, rolled
-    -- the boat over (bench 2026-12-22: 120 degrees, egenhog.lua PEER=1).
-    local piece = comp:GetOwner():GetFName():ToString():find("DynamicMeshActor", 1, true) ~= nil
-    if hull and piece then
+    -- the boat over (bench 2026-12-22: 120 degrees, egenhog.lua PEER=1). So is everything
+    -- else loose: a diesel cylinder welded in against the engine threw the boat 75 degrees
+    -- over at 10 m/s (report 20261227-193621-b9f3, cylsvets.lua).
+    if hull then
         fastenWithoutWeld(comp, hull)
         sendWeld(comp, id)
         log("den andras bit %s ligger still, fäst utan svetsning", id)
-    elseif hull and weldInto(comp, hull) then
-        sendWeld(comp, id)
-        log("den andras låda %s ligger still och är svetsad", id)
     else
         sendProp(id, comp)
         net.send("rest", id)
-        log("den andras låda %s ligger still %s", id, hull and "men svetsades inte" or "utanför båten")
+        log("den andras låda %s ligger still utanför båten", id)
     end
 end
 
