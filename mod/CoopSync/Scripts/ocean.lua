@@ -229,10 +229,14 @@ local function hostScan(baseline)
     for _, x in ipairs(items) do
         if x.saved and not known[x.id] then known[x.id] = true suspects[x.id] = nil end
         if not known[x.id] and props.zeroPaired[x.actor:GetAddress()] then known[x.id] = true suspects[x.id] = nil end
-        if not known[x.id] and not baseline and not isLinked(x.id) and not props.sentDrops[x.id] then
+        -- Scrapped before HOST_GRACE was over it was sent all the same, after its "gone": the
+        -- guest got a table the host did not have (report 20261227-152353-efaf).
+        local ended = not known[x.id] and props.hasEnded(x.actor)
+        if ended then suspects[x.id] = nil end
+        if not ended and not known[x.id] and not baseline and not isLinked(x.id) and not props.sentDrops[x.id] then
             suspects[x.id] = suspects[x.id] or now()
         end
-        if not known[x.id] and (baseline or isLinked(x.id) or props.sentDrops[x.id] or now() - suspects[x.id] >= HOST_GRACE) then
+        if not ended and not known[x.id] and (baseline or isLinked(x.id) or props.sentDrops[x.id] or now() - suspects[x.id] >= HOST_GRACE) then
             local mine = not baseline and not isLinked(x.id) and not props.sentDrops[x.id]
             local near = mine and nearOwnPawn(x.actor)
             if not near or settleNear(x, items) then known[x.id] = true suspects[x.id] = nil end

@@ -351,9 +351,30 @@ local function onPlayerBody(actor)
     return ok and res
 end
 
+-- A destroyed actor is still listed, answers IsValid and even denies that it is being
+-- destroyed until the game collects it (bench 2026-12-28, spokbord.lua). The game renames
+-- it to 32 hex digits. Address -> old name and time, since a new actor can get the address.
+M.ended = {}
+local ENDED_KEEP, endedSwept = 600, 0
+function M.noteEnded(actor)
+    M.ended[actor:GetAddress()] = { name = actor:GetFName():ToString(), t = now() }
+    if now() - endedSwept < 60 then return end
+    endedSwept = now()
+    for addr, e in pairs(M.ended) do
+        if now() - e.t > ENDED_KEEP then M.ended[addr] = nil end
+    end
+end
+function M.hasEnded(actor)
+    local e = M.ended[actor:GetAddress()]
+    if not e then return false end
+    local name = actor:GetFName():ToString()
+    return name == e.name or (#name == 32 and name:find("^%x+$") ~= nil)
+end
+
 local function onEndPlay(ctx, reason)
     local okR, r = pcall(function() return reason:get() end)
     if not okR or r ~= END_DESTROYED then return end
+    pcall(function() M.noteEnded(ctx:get()) end)
     if os.time() < muteUntil then return end
     local actor = ctx:get()
     if onPlayerBody(actor) then return end

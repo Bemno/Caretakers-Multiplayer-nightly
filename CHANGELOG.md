@@ -1,13 +1,12 @@
 # Changelog
 
-## 0.2.99-n6 — 2026-12-27
+## 0.2.99-n7 — 2026-12-28
 
-Sharks and enemies now go for both players, small creatures stay closer to the same place in both games, and the Multiplayer button opens straight away. Both players need this version.
+Rolling enemies now open up and explode for the player who joined too, scrapped things no longer leave a copy behind, and cables that came loose after loading are plugged in again. Both players need this version.
 
-- Fix: sharks and enemies pick their target the way they do in singleplayer, for both players. A shark now also comes for the player who joined, bites, and lets go when they are back on deck or dead.
-- Fix: small creatures (crawling robots and the like) follow the host's positions, so both players see them in about the same place. Some can still be a few metres off when they are stuck behind something.
-- Fix: pressing Multiplayer in the main menu no longer flashes other windows before ours shows.
-- Change: the mod starts its network program without a command window on Windows. On Linux this is untested, so please tell us if Multiplayer doesn't connect after this update.
+- Fix: rolling enemies stand up on their legs to shoot and explode when they die, for both players. Their wrecks no longer come back after being removed.
+- Fix: tables, chairs and scrap the host took apart soon after they appeared were still sent to the other player, who was left with a copy only they could see.
+- Fix: cables that lost one end every time the world was loaded were left loose as "too short". They are now made long enough and plugged in again, up to the game's own limit of 20 m. Tested with cables set up to look like this, not yet with a player's own save, so please tell us if yours still come loose.
 
 ## 0.2.98 — 2026-12-26
 

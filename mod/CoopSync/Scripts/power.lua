@@ -784,7 +784,11 @@ function M.plugLost(c, key, a, b)
     local want = sock and M.socketKeyOf(sock)
     -- Too short for the way, the game drops it again within a second, on every load (report
     -- 20261226-181523-e880, where the game crashed in its cable collision right after).
-    if want and M.np.tooShort(c, a == "-" and want or a, b == "-" and want or b) then
+    -- A cable whose socket came late lies reeled in, however long it was: by hand the game
+    -- pays it out. All 11 were refused and lay loose after every load (report
+    -- 20261227-230502-e57a), so it is paid out first, up to its own longest.
+    if want and M.np.tooShort(c, a == "-" and want or a, b == "-" and want or b)
+        and not M.np.payOut(c, M.np.span(a == "-" and want or a, b == "-" and want or b)) then
         l.n = M.LOST_TRIES
         log("kabel %s: för kort för %s, lämnas lös", key, want)
         return false
@@ -1612,6 +1616,21 @@ function M.np.apart(dist, len)
     if not dist then return false end
     if len and len > 0 then return dist > 2 * len + 1000 end
     return dist > M.np.MAX_CABLE_CM
+end
+
+-- Longer for the way dist; false when that is more than its longest (MaxLengthBase, 20 m;
+-- MaxLength is 0 on the game's own cables).
+function M.np.payOut(cable, dist)
+    local need, max = dist * 1.1, math.max(cable.MaxLength or 0, cable.MaxLengthBase or 0)
+    if max <= 0 or dist > max then return false end
+    local ok, err = pcall(function()
+        local have, segs = cable.Cable.CableLength or 0, cable.Cable.NumSegments or 0
+        if have <= 0 or segs <= 0 then return end
+        local steps = math.ceil((math.min(need, max) - have) / (have / segs))
+        if steps > 0 then cable:AddSegments(0, steps) end
+    end)
+    if not ok then log("kabel: förlängning %s", tostring(err)) end
+    return ok and (cable.Cable.CableLength or 0) * 1.5 + 200 >= dist
 end
 
 function M.np.tooShort(cable, sockA, sockB)

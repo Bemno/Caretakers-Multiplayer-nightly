@@ -69,7 +69,7 @@ local function scan()
     for _, a in ipairs((ok and found) or {}) do
         pcall(function()
             if not a:IsValid() or a:GetFullName():find("Default__", 1, true) then return end
-            if require("bear").isCompanion(a) then return end
+            if require("bear").isCompanion(a) or require("props").hasEnded(a) then return end
             local addr = a:GetAddress()
             local active = tamed[addr] or (a:IsActorTickEnabled() and a.Controller and a.Controller:IsValid())
             if active and not hidden[addr] then fresh[keyOf(a)] = a end
@@ -111,6 +111,14 @@ local function actorFor(key)
     return localFor(key)
 end
 
+-- The rolling enemy: bLocked is true while it stands opened on its legs to shoot, and the
+-- animation reads it. A copy with its AI off never got it and stayed a ball
+-- (report 20261227-114757-a776, bench 2026-12-27 rullai.lua, rullkopia.lua).
+function M.isOpen(a)
+    local ok, v = pcall(function() return a.bLocked end)
+    return ok and v == true
+end
+
 local function sendOne(key, a)
     local hs = healthSeen[key]
     if not hs or now() - hs.at >= HEALTH_EVERY then
@@ -126,7 +134,7 @@ local function sendOne(key, a)
     local l = src and src:K2_GetComponentLocation() or a:K2_GetActorLocation()
     local r = src and src:K2_GetComponentRotation() or a:K2_GetActorRotation()
     net.send("npc", key, pathOf(a:GetClass()), f1(l.X), f1(l.Y), f1(l.Z), f1(r.Yaw), f1(RotP(r)),
-        string.format("%.3f", require("boat").frameNow()), hs.h and f1(hs.h) or "", f1(r.Roll))
+        string.format("%.3f", require("boat").frameNow()), hs.h and f1(hs.h) or "", f1(r.Roll), M.isOpen(a) and "1" or "0")
 end
 
 -- Host ---------------------------------------------------------------------
@@ -569,6 +577,35 @@ local function adoptSummon()
     if now() - p.t > 5 then log("npc: summon %s gav ingen aktör", p.className) pending = nil end
 end
 
+-- Guest: a creature that died here is not made again: the host's list is up to 2 s old, so a
+-- wreck taken away came back at once and stayed (report 20261227-152353-efaf, four times).
+-- And a copy the host has not listed for GONE_SECONDS goes.
+M.died, M.unlisted = {}, {}
+local GONE_SECONDS = 6
+function M.dropUnlisted()
+    if now() - (hostListAt or -100) > 5 then M.unlisted = {} return end
+    -- Off the host's list: the next time it is there it is really back (loaded in again).
+    for key in pairs(M.died) do
+        if not hostList[key] and not copies[key] then M.died[key], M.lived[key] = nil, nil end
+    end
+    for key, path in pairs(copies) do
+        if hostList[key] then
+            M.unlisted[key] = nil
+        else
+            M.unlisted[key] = M.unlisted[key] or now()
+            if now() - M.unlisted[key] > GONE_SECONDS then
+                M.unlisted[key], copies[key], M.wrecks[key], M.firing[key] = nil, nil, nil, nil
+                local a = StaticFindObject(path)
+                if a and a:IsValid() then
+                    tamed[a:GetAddress()] = nil
+                    require("props").suppressGoneOf(a)
+                    log("npc: %s finns inte längre hos värden, kopian tas bort (%s)", key, require("persist").destroy(a))
+                end
+            end
+        end
+    end
+end
+
 local function mirror()
     local alone = require("alone").on()
     if alone then
@@ -587,7 +624,7 @@ local function mirror()
         if a then
             if iOwn(key) then untame(a, key) else tame(a, key) end
             wanted[a:GetAddress()] = true
-        elseif r and not M.cut[key] and not pending and not made and now() - (madeAt[key] or -100) > 5 then
+        elseif r and not M.cut[key] and not M.died[key] and not pending and not made and now() - (madeAt[key] or -100) > 5 then
             madeAt[key], made = now(), true
             local className = r.class:match("%.([^%.]+)$") or r.class
             local before = {}
@@ -602,6 +639,7 @@ local function mirror()
             end
         end
     end
+    if not alone then pcall(M.dropUnlisted) end
     for key, a in pairs(npcs) do
         if not wanted[a:GetAddress()] and not tamed[a:GetAddress()] and not alone then pcall(hide, a, key) end
     end
@@ -786,8 +824,19 @@ local function takeHit(key, dmg)
 end
 
 -- Follower: health only goes down, by the game's own damage.
+M.lived = {}                 -- guest: key -> true once seen alive at the host
+-- The game's own explosion (the rolling enemy blows up) comes from a death the copy never
+-- has. Not for a wreck that already lay there when this player came.
+local function deathEffect(a)
+    local fx = a.OnDeathSystemTemplate
+    if not (type(fx) == "userdata" and fx:IsValid()) then return end
+    StaticFindObject("/Script/Niagara.Default__NiagaraFunctionLibrary"):SpawnSystemAtLocation(a, fx, a:K2_GetActorLocation(), Rot(0, 0, 0),
+        { X = 1, Y = 1, Z = 1 }, true, true, 0, true)
+end
+
 local function followHealth(key, a, h)
     if not h then return end
+    if h > 0 then M.lived[key] = true end
     if h <= 0 then
         -- Not hidden: the host's dead creature stays where it fell (a shot-down
         -- flyer crashed to the deck and lay there) and its place is still sent; hidden
@@ -795,6 +844,10 @@ local function followHealth(key, a, h)
         -- It goes when the host's list drops it.
         if not deadKeys[key] then
             deadKeys[key] = true
+            if not isHost and M.lived[key] then
+                local ok, err = pcall(deathEffect, a)
+                if not ok then log("npc: smällen vid döden, fel: %s", tostring(err)) end
+            end
             pcall(function() a.Mesh.bPauseAnims = true end)
             -- With life left the copy counted as alive and the dismantle tool left it (user,
             -- bench 2026-12-22, vraknoll.lua). Dying gives its mesh physics; the host's place is followed.
@@ -803,7 +856,7 @@ local function followHealth(key, a, h)
                 a.Mesh:SetSimulatePhysics(false)
             end)
             pcall(M.openCopy, a, true)
-            if not isHost then M.wrecks[key] = pathOf(a) end
+            if not isHost then M.wrecks[key], M.died[key] = pathOf(a), true end
             log("npc: %s dog hos ägaren, ligger kvar som vrak", key)
         end
         return
@@ -924,7 +977,7 @@ function M.reset()
     clearedAt, clearSince = nil, nil
     M.stoppedSpawners = {}
     M.fireSent, M.aimSent, M.firing, M.cut, M.wrecks = {}, {}, {}, {}, {}
-    M.hostSpent = {}
+    M.hostSpent, M.died, M.unlisted, M.lived = {}, {}, {}, {}
     M.shown, M.onGuest, M.nextBite, M.guestDown, M.downSent = nil, {}, {}, false, nil
     M.aloneSp, M.aloneConsumed, M.aloneOwn = {}, {}, {}
 end
@@ -1067,6 +1120,10 @@ function M.handle(msg)
         if h then
             local a = actorFor(key)
             if a then followHealth(key, a, h) end
+        end
+        if not isHost and msg[13] and not deadKeys[key] then
+            local a = actorFor(key)
+            if a and M.isOpen(a) ~= (msg[13] == "1") then pcall(function() a.bLocked = msg[13] == "1" end) end
         end
         return true
     elseif kind == "npcaim" or kind == "npcfire" then
