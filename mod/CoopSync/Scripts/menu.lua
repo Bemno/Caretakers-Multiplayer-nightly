@@ -8,6 +8,7 @@ local M = {}
 local T = require("text")
 local net = require("net")
 local bugreport = require("bugreport")
+local reportbox = require("reportbox")
 local options = require("options")
 local modsync = require("modsync")
 local UEHelpers = require("UEHelpers")
@@ -239,7 +240,7 @@ end
 local function readBox(menu, key)
     local w = boxWidget(menu, key)
     if not w then return drafts[key] or "" end
-    local ok, t = pcall(function() return w.EditableTextBox:GetText():ToString() end)
+    local ok, t = pcall(function() return reportbox.inner(w):GetText():ToString() end)
     if ok and t then drafts[key] = t end
     return drafts[key] or ""
 end
@@ -453,6 +454,7 @@ local function entries()
     local function statusLine()
         local status = lobby.statusText()
         if friends.message then status = friends.message end
+        if lobby.versionWarning then add(lobby.versionWarning, false) end
         if status ~= "" or lobby.modWarning then
             add((lobby.modWarning and T("mods_differ", lobby.modWarning) or status), false)
         end
@@ -623,7 +625,7 @@ local function entries()
             add(T("mods_apply"), function() modsync.apply() end, "help_mods_apply")
         end
     elseif page == "report" then
-        box("report", "report_hint", 200, "help_report", true)
+        box("report", "report_hint", reportbox.MAX, "help_report", true)
         if bugreport.status() ~= "" then add(bugreport.status(), false) end
         if bugreport.canSend() then add(T("send"), function() bugreport.send(reportWhich, typed("report")) end, "help_send") end
         if reportWhich == "last" and bugreport.pendingCrash then
@@ -970,6 +972,15 @@ local function renderWindow(d, list, tab)
         return row
     end
     local function textBox(x, parent, size)
+        if x.box == "report" then
+            local b = reportbox.create(owner, owner.WidgetTree, T(x.hint))
+            if b then
+                applySlot(panel:AddChild(b), tplList and slotOf(tplList))
+                ours[b:GetAddress()] = false
+                return b
+            end
+            log("meny: flerradsrutan gick inte att skapa, spelets ruta används")
+        end
         local b = make(BOX_CLASS, tplList, nil, parent, size)
         if not b then return nil end
         pcall(function() b.MaxTextLength = x.max or 40 end)
@@ -983,7 +994,11 @@ local function renderWindow(d, list, tab)
         if x.box then
             local b = textBox(x)
             if b then
-                pcall(function() b:SetEditTextNoDelegate(FText(drafts[x.box] or "")) end)
+                if x.box == "report" then
+                    pcall(function() reportbox.inner(b):SetText(FText(drafts.report or "")) end)
+                else
+                    pcall(function() b:SetEditTextNoDelegate(FText(drafts[x.box] or "")) end)
+                end
                 boxes[x.box] = b:GetAddress()
                 if x.focus then focusKey = x.box end
                 help(b, x, T(x.hint or "name_hint"))
@@ -1301,7 +1316,7 @@ function M.tick()
     if focusKey then
         -- Typing goes to the box only once it has keyboard focus.
         local w = boxWidget(menu, focusKey)
-        if w and pcall(function() w.EditableTextBox:SetKeyboardFocus() end) then focusKey = nil end
+        if w and pcall(function() reportbox.inner(w):SetKeyboardFocus() end) then focusKey = nil end
     end
     -- The name is saved as it is typed, on both Host and Join (user 2026-12-13).
     if boxes.name then

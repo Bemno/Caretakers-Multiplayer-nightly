@@ -265,7 +265,9 @@ end
 local drawn = {}           -- ray component paths on this side
 local hideAt = 0
 local drawnFor             -- puppet address the components belong to
-local cache = {}
+-- Held: a mesh or material the game unloads is freed, and IsValid can say yes to its
+-- memory. SetMaterial with such a one took down the host (player crash 2026-12-27).
+local cache = require("native").heldMap()
 
 local function load(path)
     if not path or path == "-" then return nil end

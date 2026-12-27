@@ -21,6 +21,7 @@ local GAME_NOTICES = { "BP_SaveGameIndicator_C", "BP_CloudSaveGameNotificationWi
 local WAIT_MAX = 10
 local BUSY_EVERY = 0.25
 local SHOW_SECONDS = 4
+local WARN_SECONDS = 12      -- the version warning is longer, and has to be read
 -- The small note (M.saved): the same box at SMALL_SCALE in the top right
 -- corner, for SMALL_SECONDS. The host's silent autosave says with it that it
 -- saved (user 2026-12-04: a quiet sign, not the game's big notice).
@@ -208,13 +209,16 @@ function M.questStep(name) add("ntc_queststep", name) end
 local arrival
 function M.worldCopied(name) arrival = { "ntc_worldcopied", name } end
 function M.worldKept(name) arrival = { "ntc_worldkept", name } end
+-- lobby.lua: the other player runs another release of the mod (a ready text).
+local warning, warned
+function M.versions(text) warning = text end
 
 
 -- Every tick. inWorld: settled in the world (main.lua); notes only then.
 function M.tick(now, inWorld)
     ready = inWorld and true or false
     if broken then return end
-    if current and (now - shownAt >= (small and SMALL_SECONDS or SHOW_SECONDS) or not ready) then
+    if current and (now - shownAt >= (small and SMALL_SECONDS or current == warned and WARN_SECONDS or SHOW_SECONDS) or not ready) then
         current, small = nil, false
         local ok, err = pcall(hide)
         if not ok then log.debug("notice: hide: %s", tostring(err)) end
@@ -223,6 +227,10 @@ function M.tick(now, inWorld)
     if arrival then
         add(arrival[1], arrival[2])
         arrival = nil
+    end
+    if warning then
+        table.insert(queue, 1, warning)
+        warned, warning = warning, nil
     end
     -- A player note comes first: the small one gives way.
     if current and small and #queue > 0 then

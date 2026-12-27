@@ -9,6 +9,7 @@ local T = require("text")
 local net = require("net")
 local lobby = require("lobby")
 local hostlost = require("hostlost")
+local reportbox = require("reportbox")
 local okRelease, RELEASE = pcall(require, "release")
 
 local log = function() end
@@ -147,6 +148,7 @@ end
 function M.which() return M.inWorld and "now" or "last" end
 
 function M.send(which, text)
+    text = reportbox.cut(text)
     local id = os.date("%Y%m%d-%H%M%S") .. string.format("-%04x", math.random(0, 0xffff))
     sendAs(id, which, text)
     if disabled or not partner or os.time() - partnerAt > PARTNER_DAYS * 86400 then return end

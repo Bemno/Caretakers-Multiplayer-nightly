@@ -8,7 +8,8 @@ boat's wheel). The mod uses these only when the box itself stays empty.
 import ctypes
 
 BACKSPACE = 0x08
-SKIP = {0x10, 0x11, 0x12, 0x14, 0x1B, 0x0D, 0x09, 0x5B, 0x5C, 0x5D, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5}
+ESCAPE = 0x1B
+SKIP = {0x10, 0x11, 0x12, 0x14, 0x0D, 0x09, 0x5B, 0x5C, 0x5D, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5}
 
 
 class Typing:
@@ -27,6 +28,7 @@ class Typing:
             vp, ui = ctypes.c_void_p, ctypes.c_uint
             u.GetForegroundWindow.restype = vp
             u.GetWindowThreadProcessId.argtypes = [vp, vp]
+            u.GetClassNameW.argtypes = [vp, ctypes.c_wchar_p, ctypes.c_int]
             u.GetKeyboardLayout.restype = vp
             u.GetKeyboardLayout.argtypes = [ctypes.c_ulong]
             u.MapVirtualKeyExW.argtypes = [ui, ui, vp]
@@ -34,8 +36,14 @@ class Typing:
             self.u = u
         return self.u
 
+    def _game_in_front(self, u):
+        buf = ctypes.create_unicode_buffer(64)
+        u.GetClassNameW(u.GetForegroundWindow(), buf, 64)
+        return buf.value == "UnrealWindow"
+
     def poll(self):
-        """Code points of keys pressed since the last poll (8 = backspace)."""
+        """Code points of keys pressed since the last poll (8 = backspace, 27 = Escape:
+        the box keeps it to itself, so the page would not close)."""
         if not self.on:
             return []
         u = self._user32()
@@ -56,6 +64,10 @@ class Typing:
         for vk in sorted(new):
             if vk == BACKSPACE:
                 out.append(BACKSPACE)
+                continue
+            if vk == ESCAPE:
+                if self._game_in_front(u):
+                    out.append(ESCAPE)
                 continue
             if ctrl_only:
                 continue

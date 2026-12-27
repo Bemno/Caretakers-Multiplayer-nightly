@@ -44,6 +44,12 @@ local function f1(v) return string.format("%.1f", v or 0) end
 -- again after 20-40 s, spread so the items do not all come due at once; an
 -- item without loot yet is looked at again soon.
 local itemCache = {}           -- address -> { untilT, id, item, sack } or { untilT, none = true }
+-- The level's loose scrap has no save id (0) in either game until something moves it;
+-- then the game gives it one with no zone, as if made this session. The guest took its
+-- own bumped scrap for its own loot and removed it in front of the player, 76 things in
+-- one session (player report 2026-12-27, c096). Seen with id 0 once, it is the world's:
+-- zero, with h (native.hold) and name for zeroNear. Many get their id within half a second
+-- of loading, before any scan (bench): for those the guest asks the host first (owq).
 local RECHECK, RECHECK_SPREAD, RECHECK_EMPTY = 20, 20, 4
 -- After loading every item is new: 1900 checks a scan took 20-38 ms for the
 -- first minute. The rest wait for the next scans.
@@ -61,6 +67,7 @@ local function loot()
         pcall(function()
             local addr = a:GetAddress()
             local c = itemCache[addr]
+            local was = c
             -- Over the cap an expired entry is used once more; a new one waits.
             if not (c and c.untilT > t) and checked >= MAX_CHECKS then
                 if not c then return end
@@ -71,6 +78,8 @@ local function loot()
                     local it = a.CurrentVisualizeItem
                     local pc = it and it:IsValid() and a:GetComponentByClass(persistCls)
                     local id = pc and pc:IsValid() and pc.PersistentUniqueId
+                    if was and was.zero then c.zero, c.h, c.name, c.paired = true, was.h, was.name, was.paired
+                    elseif id == 0 then c.zero, c.h, c.name = true, native.hold(a), it:GetFName():ToString() end
                     if id and id ~= 0 then
                         -- Placed in the level (_UAID_): part of the map in both games. Its
                         -- id in props.lua is the path, so the guest's removal of one it
@@ -78,15 +87,20 @@ local function loot()
                         -- original (477 items at Lazarus Complex, bench 2026-12-11).
                         local okZ, zone = pcall(function() return pc.LastStoredZoneId:ToString() end)
                         local placed = a:GetFName():ToString():find("_UAID_", 1, true) ~= nil
+                        local z = c
                         c = { untilT = t + RECHECK + math.random() * RECHECK_SPREAD, id = tostring(id), item = it,
                             sack = a:GetClass():GetFName():ToString():find("Eggsack", 1, true) ~= nil,
-                            saved = placed or (okZ and zone ~= "None" and zone ~= "") }
+                            saved = z.zero or placed or (okZ and zone ~= "None" and zone ~= ""),
+                            zero = z.zero, h = z.h, name = z.name, paired = z.paired }
                     end
                 end
             end
             cache[addr] = c
             if not c.none then list[#list + 1] = { actor = a, id = c.id, item = c.item, sack = c.sack, saved = c.saved } end
         end)
+    end
+    for addr, c in pairs(itemCache) do
+        if c.h and not cache[addr] then native.unhold(c.h) end
     end
     itemCache = cache
     local c2 = os.clock()
@@ -95,6 +109,25 @@ local function loot()
             checked, #((ok and found) or {}), collectgarbage("count") / 1024)
     end
     return list
+end
+
+-- The level's thing of that item nearest the place that no thing of the other game is
+-- paired with yet: its cache entry and save component.
+local function zeroNear(name, x, y, z, radius)
+    local best, bestPc, bestD = nil, nil, radius * radius
+    local cls = StaticFindObject(PERSIST_CLASS)
+    for addr, c in pairs(itemCache) do
+        if c.zero and c.name == name and not c.paired and not props.zeroPaired[addr] and not (c.id and props.isCopy(c.id)) then
+            local a = native.held(c.h)
+            local l = a and a:K2_GetActorLocation()
+            local d = l and (l.X - x) ^ 2 + (l.Y - y) ^ 2 + (l.Z - z) ^ 2
+            if d and d < bestD then
+                local pc = a:GetComponentByClass(cls)
+                if pc and pc:IsValid() then best, bestPc, bestD = c, pc, d end
+            end
+        end
+    end
+    return best, bestPc, math.sqrt(bestD)
 end
 
 local function nearOwnPawn(a)
@@ -230,6 +263,73 @@ local function guestSacks(baseline, items)
     end
 end
 
+-- Guest: the host is asked before a thing is removed. Physics settles the same thing up to
+-- metres apart in the two games (props.lua IDENT_RADIUS_ZERO).
+local ASK_WAIT, ASK_RADIUS, TAKE_RADIUS = 5, 1500, 300
+-- The game makes that scrap only round its own player (none without an id was over 18 m
+-- away, bench 2026-12-27): a host further off has none of it and cannot tell. "2" then.
+local KNOWS_RADIUS = 1000
+local asked = {}               -- wire id -> { id, at, answer }
+
+local function askHost(x)
+    props.markOwn(x.id)
+    local w = props.wire(x.id)
+    local l = x.actor:K2_GetActorLocation()
+    asked[w] = { id = x.id, at = now() }
+    net.send("owq", w, x.item:GetFName():ToString(), f1(l.X), f1(l.Y), f1(l.Z))
+    return asked[w]
+end
+
+local function answerGuest(msg)
+    local c, pc, d = zeroNear(msg[4], tonumber(msg[5]), tonumber(msg[6]), tonumber(msg[7]), ASK_RADIUS)
+    if c then
+        c.paired = true
+        props.pairZero(msg[3], pc)
+        log("värld: gästens %s %s är min utan sparat id (%.0f cm)", msg[4], msg[3], d)
+    end
+    local answer = c and "1" or "0"
+    if not c then
+        local l = localPC().Pawn:K2_GetActorLocation()
+        local dx, dy, dz = l.X - tonumber(msg[5]), l.Y - tonumber(msg[6]), l.Z - tonumber(msg[7])
+        if dx * dx + dy * dy + dz * dz > KNOWS_RADIUS ^ 2 then answer = "2" end
+    end
+    net.send("owr", msg[3], answer)
+end
+
+-- Guest: a copy of the host's same thing lies near: both games made it (a creature's
+-- loot), and ours is the one too many.
+local function hasTwin(x, items)
+    local l, item = x.actor:K2_GetActorLocation(), x.item:GetFName():ToString()
+    -- Dead creatures leave it, in each game at its own place; never the level.
+    if item:find("^DA_Material_Bio_") then return true end
+    for _, o in ipairs(items) do
+        if o.id ~= x.id and props.isCopy(o.id) and o.actor:IsValid() and o.item:GetFName():ToString() == item then
+            local p = o.actor:K2_GetActorLocation()
+            if (p.X - l.X) ^ 2 + (p.Y - l.Y) ^ 2 + (p.Z - l.Z) ^ 2 < ASK_RADIUS ^ 2 then return true end
+        end
+    end
+    return false
+end
+
+-- Guest: loot the host sends as new that lies here already, made by the level without an
+-- id: ours is the host's, no second one is made.
+function M.takeOver(msg)
+    if isHost or msg[12] ~= "w" then return false end
+    local x, y, z = tonumber(msg[5]), tonumber(msg[6]), tonumber(msg[7])
+    local name = (msg[4] or ""):match("[^.]+$")
+    if not (x and y and z and name) or name:find("EggSack", 1, true) then return false end
+    local ok, done = pcall(function()
+        local c, pc, d = zeroNear(name, x, y, z, TAKE_RADIUS)
+        if not c then return false end
+        c.paired = true
+        props.pairZero(msg[3], pc)
+        log("värld: värdens %s %s ligger redan här utan sparat id (%.0f cm)", name, msg[3], d)
+        return true
+    end)
+    if not ok then log("värld: %s", tostring(done)) end
+    return ok and done
+end
+
 local function guestScan(baseline)
     local items = loot()
     pcall(guestSacks, baseline, items)
@@ -242,7 +342,19 @@ local function guestScan(baseline)
                 if settleNear(x, items) then known[x.id] = true end
             else
                 suspects[x.id] = suspects[x.id] or now()
-                if now() - suspects[x.id] > GUEST_GRACE then
+                local q = asked[props.wire(x.id)]
+                if now() - suspects[x.id] > GUEST_GRACE and not q then q = askHost(x) end
+                if q and q.answer == "2" then
+                    local okT, twin = pcall(hasTwin, x, items)
+                    q.answer = okT and twin and "0" or "1"
+                    -- Sent later by the host after all, it is paired with this one (takeOver).
+                    local c = q.answer == "1" and itemCache[x.actor:GetAddress()]
+                    if c and not c.zero then c.zero, c.saved, c.h, c.name = true, true, native.hold(x.actor), x.item:GetFName():ToString() end
+                end
+                if q and q.answer == "1" then
+                    known[x.id], suspects[x.id] = true, nil
+                    log("värld: eget föremål %s (id %s) kan vara värdens utan sparat id, behålls", x.item:GetFName():ToString(), x.id)
+                elseif q and (q.answer == "0" or now() - q.at > ASK_WAIT) then
                     known[x.id] = true
                     suspects[x.id] = nil
                     props.suppressGone(x.id)
@@ -312,6 +424,16 @@ local function followSacks()
 end
 
 function M.handle(msg)
+    if msg[1] == "owq" then
+        if isHost then
+            local ok, err = pcall(answerGuest, msg)
+            if not ok then log("värld: %s", tostring(err)) end
+        end
+        return true
+    elseif msg[1] == "owr" then
+        if asked[msg[3]] then asked[msg[3]].answer = msg[4] end
+        return true
+    end
     if msg[1] ~= "sackp" then return false end
     if not isHost then pcall(receiveSacks, msg) end
     return true
@@ -324,6 +446,7 @@ end
 function M.reset()
     worldSince, lastScan, known, suspects, stoppedAreas, sackPaths, itemCache = nil, -100, {}, {}, {}, {}, {}
     sentSacks, sackSent, sackFollow, lastSacks = {}, {}, {}, -100
+    asked = {}
 end
 
 function M.tick()

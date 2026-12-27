@@ -34,6 +34,7 @@ class Player:
         g.role_of = lambda: self.role if self.linked else None
         g.since_of = lambda: 0 if self.linked else 100
         g.src, g.root = open(os.path.join(SCRIPTS, "bugreport.lua"), encoding="utf-8").read(), str(self.root).replace("\\", "/") + "/"
+        g.reportbox = open(os.path.join(SCRIPTS, "reportbox.lua"), encoding="utf-8").read()
         self.lua, self.log = lua, []
         g.log_line = self.log.append
         self.mod = lua.execute("""
@@ -46,6 +47,7 @@ class Player:
             package.loaded.lobby = lobby
             package.loaded.hostlost = { since = since_of }
             package.loaded.release = "t"
+            package.loaded.reportbox = load(reportbox, "reportbox")()
             local M = load(src, "bugreport")()
             M.init(function(f, ...) log_line(string.format(f, ...)) end, "main")
             return M""")
@@ -184,3 +186,12 @@ def test_the_earlier_run_goes_along(pair):
     b.start()
     meet(a, b)
     assert b"prev/coopsync_main.log" in b.post.calls[0][1]
+
+
+def test_a_long_text_is_cut_between_characters(pair):
+    a, b = pair
+    meet(a, b)
+    a.mod.send("now", "å" * 1500)
+    body = a.post.calls[0][1].decode("utf-8", "replace").replace("\\u00e5", "å")
+    assert "å" * 1000 in body and "å" * 1001 not in body
+    assert b.reports() == a.reports()

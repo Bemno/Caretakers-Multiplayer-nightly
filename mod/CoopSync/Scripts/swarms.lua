@@ -37,6 +37,7 @@ local PENDING_SECONDS = 30    -- a copy waiting for its template gives up
 -- player (the puppet has an attractor), so they mostly agree anyway.
 local DRIFT = 1500            -- cm a copy may be off before it is made again
 local REMAKE_GAP = 5          -- seconds between remakes of one copy
+local ASK_GAP = 5
 local POS_BATCH = 40
 local POS_PER_SCAN = 100
 local posTurn = 0
@@ -71,10 +72,11 @@ local doomed = {}             -- guest: local key -> time the host said it is go
 local myKills = {}            -- guest: host keys of copies this player killed, to send
 local selfKilling = false     -- guest: the mod's own KillParticle is running
 local deathHooked = false
-local templates = {}          -- path -> template object (loaded)
+local templates = native.heldMap()   -- path -> template object (loaded)
 local meta = {}               -- guest: host key -> particle as sent (to remake it)
 local killedAt = {}           -- guest: host key -> time the guest killed it
 local remadeAt = {}           -- guest: host key -> time its copy was last remade
+local askedAt = {}            -- guest: host key -> time the host was asked to send it again
 local spawnersStopped = {}
 -- guest: keys alive in the last scan. GetParticle on a key that is gone reads
 -- a freed slot, and UE4SS crashed converting its weak pointers (0x18): a copy
@@ -443,7 +445,7 @@ function M.reset()
     doomed, alive = {}, nil
     eggHits = {}
     spawnerPlaces = {}
-    meta, killedAt, remadeAt, lastAround = {}, {}, {}, {}
+    meta, killedAt, remadeAt, lastAround, askedAt = {}, {}, {}, {}, {}
 end
 
 function M.tick()
@@ -485,9 +487,15 @@ function M.handle(msg)
         if isHost then return true end
         local h = handler()
         if not h then return true end
-        local remade = 0
+        local remade, unknown = 0, {}
         for hk, x, y, z in (msg[3] or ""):gmatch("(%d+)=([%-%d]+),([%-%d]+),([%-%d]+)") do
             local p = meta[hk]
+            -- The host sends each creature once. One sent before this world was ready here
+            -- stayed invisible while it chased this player (player report 2026-12-27).
+            if not p and not copies[hk] and now() - (killedAt[hk] or -100) > ASK_GAP and now() - (askedAt[hk] or -100) > ASK_GAP then
+                askedAt[hk] = now()
+                unknown[#unknown + 1] = hk
+            end
             if p and not pending[hk] and not (killedAt[hk] and now() - killedAt[hk] < 3) and remade < 20 then
                 local want = { X = tonumber(x), Y = tonumber(y), Z = tonumber(z) }
                 local k = copies[hk]
@@ -514,6 +522,14 @@ function M.handle(msg)
                 end
             end
         end
+        if #unknown > 0 then
+            net.send("swq", table.concat(unknown, ","))
+            log("svärm: frågar värden om %d okända djur", #unknown)
+        end
+        return true
+    elseif kind == "swq" then
+        if not isHost then return true end
+        for k in (msg[3] or ""):gmatch("%d+") do known[tonumber(k)] = nil end
         return true
     elseif kind == "swg" then
         -- The guest caused this one: made here for real, answered with its key.

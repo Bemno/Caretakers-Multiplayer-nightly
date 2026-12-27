@@ -121,7 +121,7 @@ end
 
 -- Receiving and playing.
 local want         -- latest received state
-local cache = {}
+local cache = require("native").heldMap()   -- held: the game may unload an asset (zap.lua)
 
 -- Animations are played from the frame hook, and LoadAsset there flushes async
 -- loading: "Loading is stuck, flush will never finish" took down the host and

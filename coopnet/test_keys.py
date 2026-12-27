@@ -5,6 +5,10 @@ import keys
 class FakeUser32:
     def __init__(self):
         self.held = set()
+        self.front = "UnrealWindow"
+
+    def GetClassNameW(self, hwnd, buf, size):
+        buf.value = self.front
 
     def GetAsyncKeyState(self, vk):
         return 0x8000 if vk in self.held else 0
@@ -44,6 +48,20 @@ def test_typed_keys_once_per_press_with_shift_and_backspace():
     assert t.poll() == [8]
     u.held = {0x11, 0x43}
     assert t.poll() == []          # ctrl+c is no text
+
+
+def test_escape_only_from_the_game():
+    u = FakeUser32()
+    t = keys.Typing(u)
+    t.set(True)
+    u.held = {0x1B}
+    assert t.poll() == [27]
+    assert t.poll() == []
+    u.held = set()
+    t.poll()
+    u.front = "Chrome_WidgetWin_1"
+    u.held = {0x1B}
+    assert t.poll() == []
 
 
 def test_keys_reach_lua_while_typing(tmp_path):

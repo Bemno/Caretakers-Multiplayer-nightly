@@ -987,6 +987,7 @@ function M.handle(msg)
         return true
     end
     if msg[1] ~= "drop" then return false end
+    if require("ocean").takeOver(msg) then return true end
     spawnForPeer(msg)
     return true
 end

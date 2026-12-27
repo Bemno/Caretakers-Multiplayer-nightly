@@ -7,6 +7,8 @@ local T = require("text")
 local modsync = require("modsync")
 
 M.VERSION = "0.4"
+local okRelease, RELEASE = pcall(require, "release")
+if not okRelease then RELEASE = "dev" end
 -- The game autosaves after 5 min without a save (AutoSaveInterval, into the
 -- singleplayer slot). Saving every 4 min to stay ahead stalled the game too often
 -- (user 2026-11-27): every 10 min now, with the game's interval set to 15 in memory
@@ -113,6 +115,8 @@ local namePath
 -- io\main normally; -coopIo=<name> gives a copy its own (two copies on one PC).
 local ioDir = [[ue4ss\Mods\CoopSync\io\main\]]
 M.status, M.me, M.code, M.modWarning = "", nil, nil, nil
+M.versionWarning = nil     -- the two games run different releases: said in the pause menu
+local versionSaidAt = -100
 
 -- One-off messages ("Deleted x", "Invite copied") fade after a few seconds;
 -- progress messages stay until something replaces them.
@@ -245,6 +249,20 @@ local function readModList()
     f:close()
     table.sort(mods)
     return table.concat(mods, ",")
+end
+
+-- M.VERSION is the protocol's and stood at 0.4 through every release, so 0.2.92 with
+-- 0.2.98 gave no word (nine reports from one pair, 2026-12-26). A mod from before this
+-- check sends no release: older than ours, "?".
+local function compareReleases(theirs)
+    if not theirs or theirs == "" then theirs = "?" end
+    M.versionWarning = theirs ~= RELEASE and T("versions_differ", RELEASE, theirs) or nil
+    -- hello is repeated while the guest joins: said once per arrival.
+    if M.versionWarning and os.time() - versionSaidAt > 60 then
+        log("versionerna skiljer sig: %s här, %s hos den andra", RELEASE, theirs)
+        require("notice").versions(M.versionWarning)
+    end
+    versionSaidAt = os.time()
 end
 
 local function compareMods(theirs, theirVersion)
@@ -950,7 +968,7 @@ function M.tick()
         lastHello = os.time()
         -- Repeated with every hello: coopnet may have started after the first one.
         if joinPeer ~= "udp" then net.send("steam", "join", joinPeer) end
-        net.send("hello", M.VERSION, readModList(), M.playerName)
+        net.send("hello", M.VERSION, readModList(), M.playerName, RELEASE)
     end
 
     if not (role and inWorldSince and os.time() - inWorldSince > 10) then return end
@@ -1019,8 +1037,9 @@ function M.handle(msg)
         if role == "host" then
             sentSinceHello = false
             compareMods(msg[4], msg[3])
+            compareReleases(msg[6])
             M.peerName = msg[5] ~= "" and msg[5] or nil
-            net.send("welcome", M.VERSION, readModList(), M.playerName)
+            net.send("welcome", M.VERSION, readModList(), M.playerName, RELEASE)
             options.send()
             -- The mods come before the world: a world saved with a mod the
             -- guest does not have breaks there.
@@ -1034,6 +1053,7 @@ function M.handle(msg)
             M.peerName = msg[5] ~= "" and msg[5] or nil
             if joinPeer:match("^%d+$") and M.onJoinedHost then M.onJoinedHost(joinPeer) end
             compareMods(msg[4], msg[3])
+            compareReleases(msg[6])
             status("waiting")
         end
         return true

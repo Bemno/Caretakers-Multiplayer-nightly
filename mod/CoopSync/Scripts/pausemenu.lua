@@ -6,6 +6,7 @@
 local M = {}
 local T = require("text")
 local bugreport = require("bugreport")
+local reportbox = require("reportbox")
 local net = require("net")
 local options = require("options")
 
@@ -35,7 +36,7 @@ local boxLost, boxLen = 0, 0  -- focus losses and text length on the open report
 -- while the game itself puts nothing in the box.
 local typingSent, keyQueue, gameTyped = false, {}, false
 local KEY_WAIT = 0.15
-local MAX_LEN = 200
+local MAX_LEN = reportbox.MAX
 local SLOTS = 10
 
 -- The menu sits inside the game's overlay widget, so it is never "in the
@@ -142,6 +143,7 @@ local function labelOf(action)
     local opt = action:match("^o:(.+)$")
     if opt then return options.text(opt, lobby.role() == "guest") end
     if action == "report" then return T("report_bug") end
+    if action == "versions" then return lobby.versionWarning or "" end
     if action == "send" then return bugreport.status() ~= "" and bugreport.status() or T("send") end
     local empty = tonumber(action:match("^e:(%d+)$"))
     if empty then return T("slot", empty, T("empty")) end
@@ -190,6 +192,7 @@ local function change(menu)
     save:SetVisibility(COLLAPSED)
     pcall(function() menu.LoadFromFileBtn:SetVisibility(COLLAPSED) end)
     local actions = lobby.role() == "host" and { "save", "load", "options", "report" } or { "options", "report" }
+    if lobby.versionWarning then table.insert(actions, 1, "versions") end
     local tail, moving = {}, false
     for _, w in ipairs(children(panel)) do
         if w:GetAddress() == save:GetAddress() then moving = true end
@@ -271,11 +274,15 @@ local function showReport(menu)
     local slot = slotOf(menu.ContinueBtn)
     removeMade(panel)
     hideAll(panel)
-    local box = StaticFindObject(WBL):Create(menu, StaticFindObject(BOX_CLASS), localPC())
-    if box and box:IsValid() then
+    local box = reportbox.create(menu, menu.WidgetTree, T("report_hint"))
+    if not box then
+        log("pausmeny: flerradsrutan gick inte att skapa, spelets ruta används")
+        box = StaticFindObject(WBL):Create(menu, StaticFindObject(BOX_CLASS), localPC())
         pcall(function() box.MaxTextLength = 200 end)
-        applySlot(panel:AddChild(box), slot)
         pcall(function() box:SetHintText(FText(T("report_hint"))) end)
+    end
+    if box and box:IsValid() then
+        applySlot(panel:AddChild(box), slot)
         box:SetVisibility(VISIBLE)
         made[box:GetAddress()] = true
         boxAddr, focusBox = box:GetAddress(), true
@@ -294,7 +301,7 @@ end
 
 local function typedReport(menu)
     local w = reportBox(menu)
-    local ok, text = pcall(function() return w.EditableTextBox:GetText():ToString() end)
+    local ok, text = pcall(function() return reportbox.inner(w):GetText():ToString() end)
     return ok and text or ""
 end
 
@@ -328,6 +335,11 @@ function M.openReport() pending = "report" end
 function M.press(action) pending = action end
 
 function M.key(msg)
+    -- The multi-line box keeps Escape to itself.
+    if msg[3] == "27" then
+        if boxAddr then pending = "back" end
+        return
+    end
     if boxAddr and not gameTyped then keyQueue[#keyQueue + 1] = { cp = tonumber(msg[3]), t = os.clock() } end
 end
 
@@ -412,7 +424,7 @@ local function applyKeys(w, text)
         end
     end
     keyQueue = {}
-    local ok, err = pcall(function() w.EditableTextBox:SetText(FText(text)) end)
+    local ok, err = pcall(function() reportbox.inner(w):SetText(FText(text)) end)
     if not ok then log("pausmeny: text via coopnet: %s", tostring(err)) end
     return ok
 end
@@ -558,10 +570,10 @@ function M.tick()
     end
     if focusBox then
         local w = reportBox(menu)
-        if w and pcall(function() w.EditableTextBox:SetKeyboardFocus() end) then focusBox = false end
+        if w and pcall(function() reportbox.inner(w):SetKeyboardFocus() end) then focusBox = false end
         if focusLog and w then
             focusLog = false
-            local okF, has = pcall(function() return w.EditableTextBox:HasKeyboardFocus() end)
+            local okF, has = pcall(function() return reportbox.inner(w):HasKeyboardFocus() end)
             log("pausmeny: rutan fokus %s, %d tecken", okF and tostring(has) or "?", #typedReport(menu))
         end
     end
@@ -570,11 +582,11 @@ function M.tick()
     -- loss and each change of the text is logged for the next report.
     if boxAddr and page == "report" then
         local w = reportBox(menu)
-        local okF, has = pcall(function() return w.EditableTextBox:HasKeyboardFocus() end)
+        local okF, has = pcall(function() return reportbox.inner(w):HasKeyboardFocus() end)
         if okF and not has then
             boxLost = boxLost + 1
             if boxLost == 1 or boxLost % 100 == 0 then log("pausmeny: rutan tappade fokus (%d gånger), tar tillbaka", boxLost) end
-            pcall(function() w.EditableTextBox:SetKeyboardFocus() end)
+            pcall(function() reportbox.inner(w):SetKeyboardFocus() end)
         end
         local text = typedReport(menu)
         if #text ~= boxLen then

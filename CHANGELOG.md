@@ -1,11 +1,15 @@
 # Changelog
 
-## 0.2.99-n1 — 2026-12-27
+## 0.2.99-n2 — 2026-12-27
 
-Things floating in the sea and modules built next to the boat now look the same for both players. Still a beta for 2 players; feedback is very welcome.
+Things no longer vanish for the guest, and the game warns when the two of you run different versions. Both players need this version.
 
-- Fix: floating things in the sea stayed in the water for the guest after they were gone for the host
-- Fix: a module built on something next to the boat, like a fuel coupling, was attached to the boat for the other player
+- Scrap, crates and barrels no longer disappear in front of the guest when the host is somewhere else
+- Junction boxes the guest builds stay in place, so cables have something to plug into
+- The guest sees the enemies that were already there before joining
+- Fixed a crash that could happen when the other player fires the electric pistol
+- A warning on screen and in the Esc menu when the two players have different mod versions
+- Bigger text box for bug reports, with several lines
 
 ## 0.2.98 — 2026-12-26
 

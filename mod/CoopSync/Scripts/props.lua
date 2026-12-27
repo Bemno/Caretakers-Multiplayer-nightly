@@ -139,6 +139,13 @@ M.zeroPaired = {}
 local function isZero(id) return id == "0" or (id or ""):match("^z[hg]%d+$") ~= nil end
 local identNone = {}   -- peer ids whose item is not here: our thing with that id is another one
 local removedZero = {}  -- addresses of items without a save id removed on the peer's word
+-- A module or extender without a save id is the game's see-through preview of one being
+-- placed. Its end went out as a removal when the player turned it away or was slow to
+-- place it; it waited at the host, and took the guest's real extender 45 cm off the
+-- second it was built, so the guest's cables had nothing to sit in (report 0a19).
+local function isPreview(id, className)
+    return id == "0" and className ~= nil and (className:find("^BP_Cable_Extender") or className:find("^BP_Module_")) ~= nil
+end
 
 local DOOR_CLASS = "/Game/Blueprints/Modules/Utility/Door/BP_DoorBase.BP_DoorBase_C"
 
@@ -324,6 +331,13 @@ end
 
 function M.hasAlias(peerId) return aliased[peerId] ~= nil end
 
+-- The peer's thing peerId is ours pc, which the level made without a save id (ocean.lua).
+function M.pairZero(peerId, pc)
+    local id = idOf(pc)
+    if id then M.alias(peerId, id, pc) else aliased[peerId] = pc end
+    M.zeroPaired[pc:GetOwner():GetAddress()] = true
+end
+
 -- The player character and what hangs on it (equipment, weapons, named after
 -- the character) carry the same save id in both games, since both load one
 -- save. The host leaving its world sent its character as gone, and the guest
@@ -424,6 +438,12 @@ local function onEndPlay(ctx, reason)
     if zero and not (dist2 and dist2 <= M.ZERO_REACH * M.ZERO_REACH) then
         local okN, m = pcall(function() return require("machines").nearMachine(actor:K2_GetActorLocation(), 400) end)
         if not (okN and m and m.recycler) then return end
+    elseif isPreview(id, cls) then
+        local okN, m = pcall(function() return require("machines").nearMachine(actor:K2_GetActorLocation(), 400) end)
+        if not (okN and m and m.recycler) then
+            log("borta: %s utan spar-id, förhandsvisning, skickas inte", g.name)
+            return
+        end
     end
     -- The boat's level instance (its crates, furniture, modules) loads again under a
     -- new name when the player comes back from far away, and its actors end play as
@@ -2101,7 +2121,8 @@ local function resolveIdent(id, pc, tag, x, y, z, quiet)
                 -- thing without one is never it: a guest's extender being built went as
                 -- id 0 and took the host's saved extender 8 m off, with its cables (20/12).
                 if free and isZero(id) and (aid:find("_UAID_", 1, true) or a:GetFullName():find("LevelInstance", 1, true)) then free = false end
-                if alive.of(apc) and (free or (not aid and isZero(id))) and itemName(a) == item then
+                -- Ours without an id: the peer's may have got one when something bumped it.
+                if alive.of(apc) and (free or not aid) and itemName(a) == item then
                     best, bestD = apc, d
                 end
             end
@@ -2250,6 +2271,7 @@ local function placeOf(e) return tonumber(e.f[2]), tonumber(e.f[3]), tonumber(e.
 
 local ensureLoaded, applyMove
 local function addPending(id, msg)
+    if isPreview(id, (msg[4] or ""):match("^@([^@]+)@")) then return end
     ensureLoaded()
     local e = { id = id, f = { msg[4], msg[5], msg[6], msg[7] }, misses = 0, tries = 0 }
     for _, o in ipairs(pendingGone) do
@@ -2271,8 +2293,10 @@ local function loadPending()
         if #parts >= 5 then
             local e = { id = parts[1], f = { parts[2], parts[3], parts[4], parts[5] }, misses = 0, tries = 0 }
             if #parts >= 11 then e.move = { parts[6], parts[7], parts[8], parts[9], parts[10], parts[11] } end
-            pendingGone[#pendingGone + 1] = e
-            n = n + 1
+            if not isPreview(e.id, (e.f[1] or ""):match("^@([^@]+)@")) then
+                pendingGone[#pendingGone + 1] = e
+                n = n + 1
+            end
         end
     end
     f:close()
