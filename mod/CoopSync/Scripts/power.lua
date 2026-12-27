@@ -411,6 +411,39 @@ local heldSent = {}          -- key -> held as last sent for an own cable with a
 -- keeps at the puppet's hand.
 local function weaponSocket(sk) return sk ~= "-" and sk:find("DA_Weapon_", 1, true) ~= nil end
 
+-- How an own cable with a loose end came to rest, sent once after it was let go: the
+-- cable message carries where it was let go, and the copy lay up to 8 m off. The whole
+-- shape, for the end follows the particles: placed alone it sprang back as soon as the
+-- cable woke (bench 2026-12-27, kabelvack.lua). Not for every loose end all the time: a cable from the save is nobody's
+-- copy, and the two games would move it back and forth.
+M.rest = { due = {}, SECONDS = 20, STILL = 5 }
+
+function M.rest.hull(c)
+    local ok, hull = pcall(M.rest.boatOf, c)
+    return ok and hull or nil
+end
+
+function M.rest.look(key, c, a, b)
+    local r = M.rest.due[key]
+    if not r then return end
+    if now() > r.untilT or (a == "-") == (b == "-") then M.rest.due[key] = nil return end
+    local held, x, y, z = looseEnd(c, a, b)
+    if held ~= "0" then r.at = nil return end
+    local pts, hull = { { X = tonumber(x), Y = tonumber(y), Z = tonumber(z) } }, M.rest.hull(c)
+    for _, q in ipairs(M.rest.pointsOf(c)) do pts[#pts + 1] = q end
+    if hull then pts = M.rest.toFrame(pts, hull, true) end
+    local p = table.remove(pts, 1)
+    local o = r.at
+    r.at = p
+    if not o or math.abs(p.X - o.X) + math.abs(p.Y - o.Y) + math.abs(p.Z - o.Z) > M.rest.STILL then return end
+    M.rest.due[key] = nil
+    if #pts < 2 then return end
+    local _, len = lengthOf(c)
+    for i, q in ipairs(pts) do pts[i] = string.format("%.0f,%.0f,%.0f", q.X, q.Y, q.Z) end
+    net.send("cend", key, a == "-" and "A" or "B", table.concat(pts, ";"), len, hull and require("boat").keyOf(hull) or "")
+    log("kabel %s: lösa änden ligger still, skickas", key)
+end
+
 local function sendCable(key, c, a, b)
     local weapon = weaponSocket(a) or weaponSocket(b)
     if weaponSocket(a) then a = "-" end
@@ -489,8 +522,10 @@ local function setLength(c, maxLen, len)
         else
             -- The game saves the segments, not CableLength: copies given only
             -- the length came back 96 cm long after loading (2026-11-17).
-            -- One segment is 12 cm; a negative count removes.
-            local steps = math.floor((len - (c.Cable.CableLength or 0)) / SEGMENT_CM + 0.5)
+            -- A negative count removes. A segment is 20 cm since Update 8, not 12: copies
+            -- got 1260 cm for 820 and were cut to 520 (bench 2026-12-27, kabelkropp.lua).
+            local have, segs = c.Cable.CableLength or 0, c.Cable.NumSegments or 0
+            local steps = math.floor((len - have) / (have > 0 and segs > 0 and have / segs or SEGMENT_CM) + 0.5)
             if steps ~= 0 then c:AddSegments(0, steps) end
         end
     end)
@@ -951,6 +986,7 @@ local function pollCables()
                         if not isCopy then claimBoatForMooring(c, key) end
                     end
                     sendCable(key, c, a, b)
+                    if plugsChanged and not c.bMooringCable then M.rest.due[key] = { untilT = now() + M.rest.SECONDS } end
                 elseif not first and not isCopy and heldSent[key] and heldSent[key] ~= "2" and (a == "-") ~= (b == "-")
                     and (applyingCable[key] or 0) <= now() then
                     -- Let go or picked up without a plug change.
@@ -958,8 +994,10 @@ local function pollCables()
                     if okH and held ~= heldSent[key] then
                         log("kabel %s: lösa änden %s", key, held == "1" and "upplockad" or "släppt")
                         sendCable(key, c, a, b)
+                        if held == "0" and not c.bMooringCable then M.rest.due[key] = { untilT = now() + M.rest.SECONDS } end
                     end
                 end
+                if M.rest.due[key] then pcall(M.rest.look, key, c, a, b) end
             end
         end
     end
@@ -1701,6 +1739,7 @@ local function applyCable(cable, key, sockA, sockB, class, maxLen, len)
     local lengthLater = isCopy and bothWanted
     if isCopy then
         if not lengthLater then setLength(cable, maxLen, len) end
+        if len and len > 0 then M.copyLen[key] = len end
         -- The game saves ItemsConsumed and rebuilds the length from it on
         -- load: copies saved with 0 came back 96 cm long (2026-11-17).
         local consumed = consumedOf[key]
@@ -2444,6 +2483,32 @@ function FZ.toFrame(pts, b, inverse)
     return out
 end
 
+M.rest.boatOf, M.rest.toFrame, M.rest.pointsOf = FZ.boatOf, FZ.toFrame, pointsOf
+
+function M.rest.receive(msg)
+    local key = msg[3]
+    local c = resolve(key)
+    if not (c and c:IsValid()) or follow[key] or grabbing(c) then return end
+    local a, b = plugsOf(c)
+    if (a == "-") == (b == "-") or (msg[4] == "A") ~= (a == "-") then return end
+    local pts = {}
+    for x, y, z in (msg[5] or ""):gmatch("(%-?%d+),(%-?%d+),(%-?%d+)") do
+        pts[#pts + 1] = { X = tonumber(x), Y = tonumber(y), Z = tonumber(z) }
+    end
+    if #pts < 2 then return end
+    if msg[7] and msg[7] ~= "" then
+        local hull = require("boat").find(msg[7])
+        if not hull then return end
+        pts = FZ.toFrame(pts, hull, false)
+    end
+    M.rest.due[key] = nil
+    applyingCable[key] = now() + 3
+    setLength(c, nil, tonumber(msg[6]))
+    M.copyLen[key] = tonumber(msg[6])
+    c[a == "-" and "SphereA" or "SphereB"]:K2_SetWorldLocation(a == "-" and pts[1] or pts[#pts], false, {}, true)
+    FZ.write(key, c, pts, false)
+end
+
 local function sendShapes()
     if #shapeQueue == 0 then
         if now() - lastShapeRound < SHAPE_EVERY then return end
@@ -3150,6 +3215,11 @@ function M.handle(msg)
     if msg[1] == "sockact" then handleSocketAct(msg) return true end
     if msg[1] == "cdir" then handleDir(msg) return true end
     if msg[1] == "cshape" then pcall(handleShape, msg) return true end
+    if msg[1] == "cend" then
+        local ok, err = pcall(M.rest.receive, msg)
+        if not ok then log("kabel %s: lösa ändens läge: %s", tostring(msg[3]), tostring(err)) end
+        return true
+    end
     if msg[1] == "give" then receiveGive(msg) return true end
     if msg[1] == "charge" then
         if not isHost then receiveCharges(msg) end
@@ -3175,7 +3245,7 @@ function M.reset()
     mooringCopies, mooringPlugged, emptiedAt, returned, lastMooringCheck = {}, {}, {}, {}, 0
     follow, givenAway, lastCharge, chargeSent, typesOf, agreed = {}, {}, -100, {}, {}, {}
     M.HAND.at, M.HAND.done, M.HAND.tryAt, M.HAND.left = {}, {}, -100, nil
-    FZ.list, M.copyLen, M.copyOf, FZ.rest, FZ.rewritten = {}, {}, {}, {}, {}
+    FZ.list, M.copyLen, M.copyOf, FZ.rest, FZ.rewritten, M.rest.due = {}, {}, {}, {}, {}, {}
     goneEarly, consumedOf, looseInfo, retries, dirStates, chargeMiss = {}, {}, {}, {}, {}, {}
     spawnLog, skippedMooring, blockedEnds, deferred, limited, missingSince = {}, {}, {}, {}, {}, {}
     lastShapeRound, shapeQueue, shapeSent, shapeWanted, shapeLast, shapeLogged, shapeBuilt, shapeSkip = -100, {}, {}, {}, {}, {}, {}, {}

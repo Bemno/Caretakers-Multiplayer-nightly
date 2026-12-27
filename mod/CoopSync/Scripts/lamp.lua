@@ -1,7 +1,8 @@
 -- The head lamp. The game toggles it in C++ (no hookable function on the
 -- key), so the own lamp's light is polled and its state sent (lamp); the
 -- other game shows a spot light on the puppet's head, with the lamp's own
--- intensity, cone, reach and colour.
+-- intensity, cone, reach and colour. The glowstick's light goes the same way
+-- (stick) and hangs in the puppet's hand.
 local M = {}
 
 local POLL_EVERY = 0.25
@@ -16,6 +17,8 @@ local lampPath, lastFind, lastPoll = nil, -100, -100
 local sentState
 -- kind: "SpotLight", or "PointLight" for the Nebula lamp, which shines all around.
 local shown = { paths = {}, kind = "SpotLight", pending = nil, on = false, params = nil }
+local stick = { paths = {}, kind = "PointLight", pending = nil, on = false, params = nil, hand = "hand_rSocket" }
+local sentStick
 
 local function pathOf(obj)
     return obj:GetFullName():match("%S+%s+(%S+)")
@@ -51,6 +54,33 @@ end
 
 local function f2(v) return string.format("%.2f", tonumber(v) or 0) end
 
+local function paramsOf(c)
+    local col = c.LightColor
+    return { f2(c.Intensity), f2(c.OuterConeAngle), f2(c.InnerConeAngle), f2(c.AttenuationRadius),
+        tostring(col.R or 255), tostring(col.G or 255), tostring(col.B or 255),
+        c:GetClass():GetFName():ToString() == "PointLightComponent" and "PointLight" or "SpotLight" }
+end
+
+-- gear.lua lists what is fastened to the own body once a second; a stick in the holster
+-- hangs at another socket and is dark.
+local function pollStick()
+    local gear = require("gear")
+    local params
+    for _, path in ipairs(gear.weaponInHand and gear.weaponPaths or {}) do
+        if path:find("Glowstick", 1, true) then
+            local a = StaticFindObject(path)
+            local c = a and a:IsValid() and not a.bHidden and a:GetComponentByClass(StaticFindObject("/Script/Engine.PointLightComponent"))
+            if c and c:IsValid() and c:IsVisible() and (c.Intensity or 0) > 0
+                and a:GetAttachParentSocketName():ToString():find("hand", 1, true) then params = paramsOf(c) end
+        end
+    end
+    local state = params and table.concat(params, "|") or "0"
+    if state == (sentStick or "0") then return end
+    sentStick = state
+    if params then net.send("stick", "1", table.unpack(params)) else net.send("stick", "0") end
+    log("lysstav: %s", params and "i handen" or "borta")
+end
+
 local function poll()
     lastPoll = now()
     if lampPath then
@@ -66,12 +96,7 @@ local function poll()
         local okV, v = pcall(function() return c:IsVisible() and (c.Intensity or 0) > 0 end)
         on = okV and v or false
         if on then
-            pcall(function()
-                local col = c.LightColor
-                params = { f2(c.Intensity), f2(c.OuterConeAngle), f2(c.InnerConeAngle), f2(c.AttenuationRadius),
-                    tostring(col.R or 255), tostring(col.G or 255), tostring(col.B or 255),
-                    c:GetClass():GetFName():ToString() == "PointLightComponent" and "PointLight" or "SpotLight" }
-            end)
+            pcall(function() params = paramsOf(c) end)
         end
     end
     local state = on and ("1|" .. table.concat(params, "|")) or "0"
@@ -91,7 +116,7 @@ local function listLights(kind)
     return set
 end
 
-local function applyShown()
+local function applyShown(shown)
     local puppet = puppetFn()
     if not (puppet and puppet:IsValid()) then return end
     for kind, path in pairs(shown.paths) do
@@ -123,17 +148,23 @@ local function applyShown()
     if not (pa and pa:IsValid() and pa:GetAddress() == puppet:GetAddress()) then
         pcall(function() l:SetMobility(2) end)
         pcall(function() a.RootComponent:SetMobility(2) end)
-        a:K2_AttachToActor(puppet, FName("None"), 0, 0, 0, false)
-        -- The puppet's character looks along the actor's right vector.
-        a.RootComponent:K2_SetRelativeLocationAndRotation({ X = 0, Y = HEAD_AHEAD, Z = HEAD_UP },
-            Rot(PITCH, 90, 0), false, {}, true)
-        log("lampa: kompisens lampa fäst vid dockan")
+        if shown.hand then
+            a:K2_AttachToComponent(require("anim").mesh(puppet), FName(shown.hand), 2, 2, 2, false)
+        else
+            a:K2_AttachToActor(puppet, FName("None"), 0, 0, 0, false)
+            -- The puppet's character looks along the actor's right vector.
+            a.RootComponent:K2_SetRelativeLocationAndRotation({ X = 0, Y = HEAD_AHEAD, Z = HEAD_UP },
+                Rot(PITCH, 90, 0), false, {}, true)
+        end
+        log("lampa: kompisens %s fäst vid dockan", shown.hand and "lysstav" or "lampa")
     end
     local p = shown.params
     if p then
         pcall(function() l:SetIntensity(p[1]) end)
-        pcall(function() l:SetOuterConeAngle(p[2]) end)
-        pcall(function() l:SetInnerConeAngle(p[3]) end)
+        if shown.kind == "SpotLight" then
+            pcall(function() l:SetOuterConeAngle(p[2]) end)
+            pcall(function() l:SetInnerConeAngle(p[3]) end)
+        end
         pcall(function() l:SetAttenuationRadius(p[4]) end)
         pcall(function() l:SetLightColor({ R = p[5] / 255, G = p[6] / 255, B = p[7] / 255, A = 1 }, true) end)
     end
@@ -148,25 +179,32 @@ end
 function M.reset()
     lampPath, lastFind, lastPoll, sentState = nil, -100, -100, nil
     shown = { paths = {}, kind = "SpotLight", pending = nil, on = false, params = nil }
+    stick = { paths = {}, kind = "PointLight", pending = nil, on = false, params = nil, hand = "hand_rSocket" }
+    sentStick = nil
 end
 
 function M.tick()
-    if now() - lastPoll >= POLL_EVERY then poll() end
-    if shown.dirty or shown.pending or (shown.on and not shown.paths[shown.kind]) then
-        local ok, err = pcall(applyShown)
-        if not ok then log("lampa-fel: %s", tostring(err)) shown.dirty = false end
+    if now() - lastPoll >= POLL_EVERY then poll() pcall(pollStick) end
+    for _, s in ipairs({ shown, stick }) do
+        if s.dirty or s.pending or (s.on and not s.paths[s.kind]) then
+            local ok, err = pcall(applyShown, s)
+            if not ok then log("lampa-fel: %s", tostring(err)) s.dirty = false end
+        end
+        -- One at a time: the new light is told by what was not there before.
+        if s.pending then break end
     end
 end
 
 function M.handle(msg)
-    if msg[1] ~= "lamp" then return false end
-    shown.on = msg[3] == "1"
-    if shown.on then
-        shown.params = {}
-        shown.kind = msg[11] == "PointLight" and "PointLight" or "SpotLight"
-        for i = 4, 10 do shown.params[#shown.params + 1] = tonumber(msg[i]) or 0 end
+    if msg[1] ~= "lamp" and msg[1] ~= "stick" then return false end
+    local s = msg[1] == "lamp" and shown or stick
+    s.on = msg[3] == "1"
+    if s.on then
+        s.params = {}
+        s.kind = msg[11] == "PointLight" and "PointLight" or "SpotLight"
+        for i = 4, 10 do s.params[#s.params + 1] = tonumber(msg[i]) or 0 end
     end
-    shown.dirty = true
+    s.dirty = true
     return true
 end
 

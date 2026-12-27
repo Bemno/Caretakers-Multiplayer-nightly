@@ -184,6 +184,9 @@ local function scan()
     end
 end
 
+-- The containers with a save id, { path, id }, as of the last scan (ocean.lua).
+function M.list() return candidates end
+
 local function inventoryOf(id)
     local pc = props.findById(id)
     if not (pc and pc:IsValid()) then return nil end

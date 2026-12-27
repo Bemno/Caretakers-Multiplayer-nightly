@@ -1,15 +1,13 @@
 # Changelog
 
-## 0.2.99-n2 — 2026-12-27
+## 0.2.99-n3 — 2026-12-27
 
-Things no longer vanish for the guest, and the game warns when the two of you run different versions. Both players need this version.
+Loot barrels in the sea, loose cable ends and the light stick now look the same for both players. Both players need this version.
 
-- Scrap, crates and barrels no longer disappear in front of the guest when the host is somewhere else
-- Junction boxes the guest builds stay in place, so cables have something to plug into
-- The guest sees the enemies that were already there before joining
-- Fixed a crash that could happen when the other player fires the electric pistol
-- A warning on screen and in the Esc menu when the two players have different mod versions
-- Bigger text box for bug reports, with several lines
+- Loot barrels floating in the sea are the same for both players, with the same contents, and disappear for both when they are gone.
+- Junk floating in the water stays in the same place for both players, and still floats after the guest has picked it up and let go of it.
+- When the guest unplugs one end of a cable, the loose end lies in the same place for both players instead of several metres off.
+- The light from a light stick in the other player's hand is now visible.
 
 ## 0.2.98 — 2026-12-26
 
