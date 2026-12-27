@@ -1,13 +1,11 @@
 # Changelog
 
-## 0.2.99-n3 — 2026-12-27
+## 0.2.99-n4 — 2026-12-27
 
-Loot barrels in the sea, loose cable ends and the light stick now look the same for both players. Both players need this version.
+You can now walk the boat's stairs while the other player drives. Both players need this version.
 
-- Loot barrels floating in the sea are the same for both players, with the same contents, and disappear for both when they are gone.
-- Junk floating in the water stays in the same place for both players, and still floats after the guest has picked it up and let go of it.
-- When the guest unplugs one end of a cable, the loose end lies in the same place for both players instead of several metres off.
-- The light from a light stick in the other player's hand is now visible.
+- Fix: when the other player drove the boat, the stairs pushed you back down or you got stuck on the first step. Going up and down now works like on a boat that stands still, also at full speed.
+- Known: a box or barrel you carry can still slip out of your hands on the stairs while the boat is moving.
 
 ## 0.2.98 — 2026-12-26
 
