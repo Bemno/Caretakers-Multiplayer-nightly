@@ -260,6 +260,7 @@ class Outgoing:
     def __init__(self, path, name, data=None):
         self.lines = transfer.chunks(path, name) if data is None else transfer.chunk_data(data, name)
         self.name = name
+        self.to = None          # experimental 4 players: one guest, None = every peer
         self.window = None      # chunks in flight, IN_FLIGHT unless set
         self.tid, _, self.n = transfer.parse(self.lines[0])
         self.sent_at = {}
@@ -324,6 +325,10 @@ class Bridge:
         self.guarding = False
         self.last_guard = 0.0
         self.outgoing = []
+        # EXPERIMENTAL 4 players: 1 guest by default (2 players). The mod sets 3
+        # with the option experimental_4players (steam|slots|4).
+        self.max_guests = 1
+        self.last_hello_peer = None    # the guest the world save is for
         self.copies = copies.Copies(self)
         self.leave_by = None    # the session is over, but a copy of the world is on its way
         self.reported = {}
@@ -429,6 +434,12 @@ class Bridge:
             self.lan.join(args[1][4:])
             self.game = self.lan
             return []
+        if cmd == "slots":
+            # Experimental 4 players (option experimental_4players): 4 = host and up
+            # to 3 guests, 2 = one guest as before.
+            total = int(args[1]) if len(args) > 1 and args[1].isdigit() else 2
+            self.set_slots(total)
+            return []
         if cmd == "leave":
             self.end_session()
             return []
@@ -492,8 +503,18 @@ class Bridge:
         if self.leave_by and (now >= self.leave_by or not self.copies.busy(now)):
             self.leave()
 
+    def set_slots(self, total):
+        """Guests the links take at once: 1 (2 players, default) or up to 3 (experimental 4 players)."""
+        guests = max(1, min(int(total) - 1, 3))
+        self.max_guests = guests
+        self.last_hello_peer = None
+        for link in (self.game, self.link, self.lan):
+            if link is not None and hasattr(link, "set_max_guests"):
+                link.set_max_guests(guests)
+
     def leave(self):
         self.leave_by = None
+        self.set_slots(2)
         self.copies.reset()
         if self.lan:
             self.lan.leave()
@@ -644,7 +665,12 @@ class Bridge:
         if line.startswith(b"sendfile|"):
             _, _, path, name = line.decode("utf-8").split("|", 3)
             try:
-                self.outgoing.append(Outgoing(path, name))
+                o = Outgoing(path, name)
+                # Experimental 4 players: the world goes to the guest that just said
+                # hello, not to the guests already playing.
+                if self.max_guests > 1 and self.last_hello_peer is not None:
+                    o.to = self.last_hello_peer
+                self.outgoing.append(o)
                 print(f"coopnet: skickar {path} som {name}", flush=True)
             except OSError as e:
                 self.to_lua([f"fileerror|0|{e}".encode("utf-8")])
@@ -652,7 +678,7 @@ class Bridge:
         self.game.send(line, reliable=not line.startswith(b"pos|"))
         self.sent += 1
 
-    def from_peer(self, pkt, lua_lines):
+    def from_peer(self, pkt, lua_lines, sender=None):
         if pkt.startswith(b"file|"):
             tid, i, n = transfer.parse(pkt)
             parts = pkt.split(b"|", 6)
@@ -709,6 +735,8 @@ class Bridge:
             return
         if pkt.startswith(b"hello|"):
             self.copies.wanted = False      # until this guest asks
+            if sender is not None:
+                self.last_hello_peer = sender
         if b"\n" in pkt or b"\r" in pkt:
             print(f"coopnet: rad med radbrytning från nätet kastad: {pkt[:60]!r}", flush=True)
             return
@@ -729,7 +757,11 @@ class Bridge:
             if budget <= 0:
                 return
             for i, line in o.due(now, budget):
-                self.game.send(line)
+                to = getattr(o, "to", None)
+                if to is not None and hasattr(self.game, "send_to"):
+                    self.game.send_to(to, line)
+                else:
+                    self.game.send(line)
                 o.sent_at[i] = now
                 o.in_flight[i] = now
                 budget -= 1
@@ -744,9 +776,10 @@ class Bridge:
         lua_lines = []
         if self.game is not self.link:
             self.link.receive()  # Steam's channel 0 is drained, not used
-        for pkt in self.game.receive():
+        inbound = self.game.receive_from() if hasattr(self.game, "receive_from") else [(None, p) for p in self.game.receive()]
+        for sender, pkt in inbound:
             try:
-                self.from_peer(pkt, lua_lines)
+                self.from_peer(pkt, lua_lines, sender)
             except (OSError, ValueError, IndexError) as e:
                 print(f"coopnet: rad från nätet hoppades över ({e}): {pkt[:60]!r}", flush=True)
         self.copies.tick(now)
