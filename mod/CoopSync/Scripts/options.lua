@@ -18,6 +18,14 @@ M.DEFS = {
     -- Personal: each player chooses, the host's value never applies to the guest.
     { key = "names", personal = true, values = { 1, 0 }, default = 1, text = "opt_names_on", zeroText = "opt_names_off",
       header = "opt_names_h", valueText = "opt_on", zeroValueText = "opt_off", help = "help_names" },
+    -- EXPERIMENTAL (Vxlancity fork, 2026-12-28): opens the host's session for up to
+    -- 4 players (host and 3 guests) instead of 2. Off by default; 2 players works
+    -- exactly as before. The host chooses and the guest gets the value with the
+    -- other options (opts). Only the connection and the world transfer are built
+    -- for more than one guest; the in-game sync is still written for 2 players and
+    -- can be wrong with 3 or 4. lobby.lua sends it to coopnet (steam|slots).
+    { key = "experimental_4players", values = { 0, 1 }, default = 0, text = "opt_exp4_on", zeroText = "opt_exp4_off",
+      header = "opt_exp4_h", valueText = "opt_on", zeroValueText = "opt_off", help = "help_exp4" },
 }
 
 local net, log, path

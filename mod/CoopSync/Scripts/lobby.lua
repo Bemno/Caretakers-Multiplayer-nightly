@@ -65,6 +65,7 @@ local function ids(s)
 end
 local guestWaiting, sendState = false, nil   -- host: nil | "saving" | "sending"
 local sentSinceHello = false   -- host: the guest that said hello already has a world
+local sentSlots                -- host: player slots last sent to coopnet (2 or 4, experimental)
 local saveRequestedAt = 0
 local joining, lastHello, joinPeer = false, 0, nil
 local rejoinPeer
@@ -121,7 +122,7 @@ local versionSaidAt = -100
 -- One-off messages ("Deleted x", "Invite copied") fade after a few seconds;
 -- progress messages stay until something replaces them.
 local STATUS_SECONDS = 6
-local STICKY = { disk_full = true, joining = true, reconnecting = true, waiting = true, receiving = true, loading = true, loading_host = true, creating = true, restart_to_switch = true }
+local STICKY = { disk_full = true, joining = true, host_full = true, reconnecting = true, waiting = true, receiving = true, loading = true, loading_host = true, creating = true, restart_to_switch = true }
 local statusAt, statusSticky = 0, false
 
 local function status(key, ...)
@@ -828,6 +829,7 @@ local function leave()
     role, world, home, hostWorld, joinPeer, M.peerName, M.hostMode, hostCopy = nil, nil, nil, nil, nil, nil, nil, nil
     firstSave, saveWatch, M.saveResult, afterSave, M.leaveResult = false, nil, nil, nil, nil
     guestWaiting, sendState, wasInMp, onTitleSince, sentName, sentSinceHello = false, nil, false, nil, nil, false
+    sentSlots = nil
     followHost = false
     worldId, foreign, freshSlot = nil, false, nil
     if M.onLeave then M.onLeave() end
@@ -887,11 +889,22 @@ end
 
 function M.tick()
     pcall(watchCoopnet)
+    -- EXPERIMENTAL 4 players (option experimental_4players, off by default): the host
+    -- tells coopnet how many guests the link takes. 2 = one guest, as always;
+    -- 4 = up to three guests. A guest only ever talks to the host, so it keeps 2.
+    local wantSlots = (role == "host" and options.get("experimental_4players") == 1) and 4 or 2
+    if sentSlots ~= wantSlots then
+        sentSlots = wantSlots
+        net.send("steam", "slots", wantSlots)
+    end
     local level = levelName()
     if role and M.playerName ~= "" and (M.playerName ~= sentName or os.time() - lastNameSent >= 30) then
         sentName, lastNameSent = M.playerName, os.time()
         net.send("pname", M.playerName)
     end
+    -- (Experimental 4 players: coopnet keeps the last peer that said hello as the
+    -- target of the world save, so each guest gets the world in turn via the
+    -- repeated hello above, while sendState is busy for another guest.)
     if level ~= lastLevel then
         log("nivå: %s -> %s", tostring(lastLevel), tostring(level))
         lastLevel = level
@@ -1050,6 +1063,14 @@ function M.handle(msg)
             -- guest does not have breaks there.
             modsync.hostHello()
             if not sendState and modsync.guestReady() then guestWaiting = true end
+        end
+        return true
+    elseif kind == "full" then
+        -- The host takes no more guests right now (1 with the default 2 players, 3 with
+        -- the experimental 4-player option). The hellos go on: a place may be free soon.
+        if joining and M.status ~= T("host_full") then
+            log("värden är full: alla platser tagna")
+            status("host_full")
         end
         return true
     elseif kind == "welcome" then
