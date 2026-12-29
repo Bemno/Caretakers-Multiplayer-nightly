@@ -1015,6 +1015,7 @@ function M.tick()
                 if w.name == world then worldId, foreign, worldFrom = w.id, w.role == "guest", w.from end
             end
             log("värld %s: id %s, %s", tostring(world), tostring(worldId), foreign and "värdens kopia" or "egen")
+            net.send("save", "loaded", world)
         end
         loadSlot(slot)
     end

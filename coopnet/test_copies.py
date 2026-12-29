@@ -64,6 +64,20 @@ def test_joined_world_becomes_a_copy_without_a_second_transfer(two):
     assert _run(a, b, lambda: "|guest|\n" in _in(b))
 
 
+def test_an_older_save_loaded_by_the_host_leaves_the_guests_newer_one(two):
+    a, b = two()
+    join(a, b, "Slot1", b"start" * 1000)
+    assert _run(a, b, lambda: "save|0|copied|Slot1|new|" in _in(b))
+    play(a, "Auto-Slot1-20261229-132253", b"later" * 1000)
+    _lua(a, "save|1|copy|Auto-Slot1-20261229-132253|1|0")
+    assert _run(a, b, lambda: read(b, "Slot1") == b"later" * 1000)
+    _lua(a, "save|1|loaded|Slot1")
+    play(a, "Auto-Slot1-20261229-140200", b"again" * 1000)
+    _lua(a, "save|1|copy|Auto-Slot1-20261229-140200|1|0")
+    assert _run(a, b, lambda: read(b, "Slot1") == b"again" * 1000)
+    assert b"later" * 1000 in [read(b, n) for n, _ in b.saves.worlds() if "-kept-" in n]
+
+
 def test_every_save_follows_over_a_lossy_link(two):
     a, b = two(loss=0.2)
     join(a, b, "Slot1", b"one")

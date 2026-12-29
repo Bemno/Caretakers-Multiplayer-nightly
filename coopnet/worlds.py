@@ -36,6 +36,7 @@ class Worlds:
     def __init__(self, store):
         self.saves = store
         self.path = os.path.join(store.store, saves.INDEX)
+        self.loading = None         # (world, hash) the host loaded, until its next save
 
     def _load(self):
         try:
@@ -81,6 +82,12 @@ class Worlds:
             out.append((name, t, w["id"], "guest" if name.lower() in others else "host", w.get("from", [])))
         return out
 
+    def loaded(self, name):
+        """The host goes on from this save. Saves made after it are no longer behind the
+        next one: a guest holding one of them must keep it (report 20261229-135106-037d,
+        an old slot loaded, and the guest's copy of the evening was written over)."""
+        self.loading = (origin(name), file_hash(self._file(name)))
+
     def saved(self, name, own=True, fresh=False, parent=""):
         """The host's game wrote this world. own: the player in it is the one sitting here.
         fresh: the slot held something else until now (a new world, or a world saved into
@@ -97,6 +104,10 @@ class Worlds:
             d["worlds"][key] = {"id": uuid.uuid4().hex, "history": [],
                                 "from": ([parent] + above.get("from", []))[:PARENTS] if parent else []}
         w = d["worlds"][key]
+        loading, self.loading = self.loading, None
+        if loading and not fresh and loading[0].lower() == base.lower():
+            was = w["history"]
+            w["history"] = was[:was.index(loading[1]) + 1] if loading[1] in was else [loading[1]]
         if h in w["history"]:
             w["history"].remove(h)
         w["history"] = (w["history"] + [h])[-HISTORY:]

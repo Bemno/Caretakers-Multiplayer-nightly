@@ -513,6 +513,12 @@ class Bridge:
             except OSError as e:
                 print(f"coopnet: {args[1]} gick inte att läsa för kopian: {e}", flush=True)
                 return []
+        if cmd == "loaded":
+            try:
+                self.copies.worlds.loaded(args[1])
+            except OSError as e:
+                print(f"coopnet: {args[1]} gick inte att läsa: {e}", flush=True)
+            return []
         if cmd == "splist":
             return [f"save|0|sp|{n}|{int(t)}" for n, t in self.saves.sp_slots()] + ["save|0|spdone"]
         if cmd == "import":

@@ -1,12 +1,10 @@
 # Changelog
 
-## 0.3.00-n3 — 2026-12-29
+## 0.3.00-n4 — 2026-12-29
 
-Building with the other player's materials no longer costs double, and the anchors stay up while the other player sails. Both players need this version.
+Your copy of a shared world is no longer lost when the host loads an older save. Both players need this version.
 
-- Fix: when you built something with parts the other player had, they could pay for the same blueprint twice
-- The anchors stay up while the other player sails, also when your game does not count anyone as aboard (AgentKush)
-- Steam's Join game accepts a join text with words after the id, to prepare for a clearer text in the friends list (AgentKush)
+- Fix: when the host loaded an older save of a world, the guest's newer copy of it was written over. It is now kept under Other worlds, and the guest is told
 
 ## 0.2.99 — 2026-12-28
 

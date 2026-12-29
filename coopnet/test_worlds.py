@@ -118,6 +118,47 @@ def test_host_with_an_older_save(two, tmp_path):
     assert b.read("Slot1") == b"b played on"
 
 
+def test_host_that_loads_an_older_save_does_not_write_over_the_newer_copy(two, tmp_path):
+    a, b = two
+    give(a, b, "Slot1", a.play("Slot1", b"start"), tmp_path)
+    late = "Auto-Slot1-20261229-132253"
+    give(a, b, late, a.play(late, b"an hour later"), tmp_path)
+    a.worlds.loaded("Slot1")
+    (tmp_path / "in.sav").write_bytes(b"from the start again")
+    info = a.play("Auto-Slot1-20261229-140200", b"from the start again")
+    name, how, kept = b.worlds.accept(info, str(tmp_path / "in.sav"))
+    assert (name, how) == ("Slot1", "same") and b.read(kept) == b"an hour later"
+    assert b.read("Slot1") == b"from the start again"
+    (tmp_path / "in.sav").write_bytes(b"on from there")
+    info = a.play("Auto-Slot1-20261229-141200", b"on from there")
+    assert b.worlds.accept(info, str(tmp_path / "in.sav")) == ("Slot1", "same", None)
+    # Back to the evening's autosave: the other line is the one to keep now.
+    a.worlds.loaded(late)
+    (tmp_path / "in.sav").write_bytes(b"the evening goes on")
+    kept = b.worlds.accept(a.play("Auto-Slot1-20261229-150000", b"the evening goes on"), str(tmp_path / "in.sav"))[2]
+    assert b.read(kept) == b"on from there" and b.read("Slot1") == b"the evening goes on"
+
+
+def test_going_on_from_the_newest_save_keeps_nothing_aside(two, tmp_path):
+    a, b = two
+    give(a, b, "Slot1", a.play("Slot1", b"start"), tmp_path)
+    late = "Auto-Slot1-20261229-132253"
+    give(a, b, late, a.play(late, b"later"), tmp_path)
+    a.worlds.loaded(late)
+    (tmp_path / "in.sav").write_bytes(b"more")
+    assert b.worlds.accept(a.play("Slot1", b"more"), str(tmp_path / "in.sav")) == ("Slot1", "same", None)
+
+
+def test_an_older_save_loaded_but_not_played_changes_nothing(two, tmp_path):
+    a, b = two
+    give(a, b, "Slot1", a.play("Slot1", b"one"), tmp_path)
+    b.play("Auto-Slot1-20261226-101112", b"b alone")
+    b.worlds.loaded("Slot1")
+    (tmp_path / "in.sav").write_bytes(b"a more")
+    kept = b.worlds.accept(a.play("Slot1", b"a more"), str(tmp_path / "in.sav"))[2]
+    assert b.read(f"Auto-{kept}-20261226-101112") == b"b alone"
+
+
 def test_damaged_copy_is_refused(two, tmp_path):
     a, b = two
     info = a.play("Slot1", b"one")
