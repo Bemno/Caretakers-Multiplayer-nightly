@@ -1,18 +1,13 @@
 # Changelog
 
-## 0.3.00-n1 — 2026-12-29
+## 0.3.00-n2 — 2026-12-29
 
-Steam's Join game works from inside a world, the "host is gone" buttons work, loose scrap is the same for both, and the gyrocopter behaves for the passenger. Both players need this version.
+Things you share through a box keep their charge, fuel, ammo and wear, and parts put in sockets work for both players. Both players need this version.
 
-- New: Steam's Join game from inside a world asks first, then takes you out and into the other player's game (AgentKush)
-- Fix: Wait and Quit in "The host is gone" did nothing (AgentKush)
-- Bug reports ask the other player before their logs are sent, crash dumps are a separate choice, and the menu tabs no longer flicker (AgentKush)
-- New: the host chooses per world whether the guest also pays for building (most votes in the poll)
-- The bear's hat and backpack are the same for both
-- Fix: loose scrap and junk could lie in different places, or be there twice, for the two players
-- Fix: several gyrocopter faults when it is built, ridden and taken apart
-- The rocket's power, methane and oxygen show the same for both, and the other player sees the parts in the recycler while it runs
-- A clearer message when an antivirus has removed coopnet.exe, and no false crash question after it
+- New: charge, fuel, ammo, wear and attachments follow an item through shared containers (AgentKush)
+- Fix: a petrol backpack or battery from the other player could be empty when you put it on, also when it was dropped on the ground (found by AgentKush)
+- New: parts put in or taken out of a socket, such as engine cylinders, count for both players
+- Fix: the host's creatures did not know whether the guest was alive while the guest was in a vehicle
 
 ## 0.2.99 — 2026-12-28
 

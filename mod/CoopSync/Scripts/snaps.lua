@@ -5,8 +5,7 @@
 --   snap|<holder key>|<component>|<index>|<part key or ->|<component>|<index>
 local M = {}
 
--- Off until a part has been put in and taken out on the bench in both directions; a probe turns it on.
-M.on = false
+M.on = true
 
 local native = require("native")
 local power = require("power")
@@ -97,6 +96,35 @@ local function dropLeft(e, s, t)
     s.Owner:OnConnectionChanged(s)
 end
 
+-- Whether the part comp belongs to is linked to a socket, or free with a free socket in
+-- reach (props.lua, on release: the game links it about 0.5 s after the hand lets go).
+function M.inSocket(comp)
+    local ok, hit = pcall(function()
+        for _, c in ipairs(comp:GetOwner():K2_GetComponentsByClass(StaticFindObject("/Script/Voyage." .. CLASS .. "Component")) or {}) do
+            local okG, sc = pcall(function() return c:get() end)
+            sc = okG and sc or c
+            local near = false
+            sc.Sockets:ForEach(function(_, e)
+                local s = e:get()
+                local a, m = place(s), s[LINK]:Get()
+                local function close(o)
+                    local b = place(o)
+                    return (a.X - b.X) ^ 2 + (a.Y - b.Y) ^ 2 + (a.Z - b.Z) ^ 2 < s.Range ^ 2
+                end
+                if valid(m) then near = near or close(m) return end
+                if near or not s:IsPlugSocket() then return end
+                for _, h in pairs(entries) do
+                    local o = native.held(h.hold)
+                    if o and valid(o.Owner) and not valid(o[LINK]:Get()) and o.Owner:GetOwner():GetAddress() ~= sc:GetOwner():GetAddress() and close(o) then near = true break end
+                end
+            end)
+            if near then return true end
+        end
+        return false
+    end)
+    return ok and hit
+end
+
 -- true when done, false when the holder or the part is not loaded here.
 local function apply(msg)
     local s = find(msg[3], msg[4], msg[5])
@@ -154,6 +182,11 @@ function M.tick(t)
                 local key, comp, idx = mate:match(SPLIT)
                 if key or find(was:match(SPLIT)) then
                     local hk, hc, hi = name:match(SPLIT)
+                    -- The place sent when the hand let go was on the way in, up to 40 cm off.
+                    if key then
+                        local okF, err = pcall(function() require("props").sendFastened(find(key, comp, idx).Owner:GetOwner()) end)
+                        if not okF then log("snäppplats %s: läget skickades inte: %s", name, tostring(err)) end
+                    end
                     net.send("snap", hk, hc, hi, key or "-", comp or "-", idx or "-")
                     log("snäppplats %s: %s här, skickas", name, mate)
                 end

@@ -1010,7 +1010,7 @@ end
 
 -- Guest: said again now and then, for a host that made the puppet anew.
 function M.sendDown()
-    local down = localPC().Pawn:GetComponentByClass(StaticFindObject("/Script/Voyage.VoyageSurvivalComponent")):IsDead() and true or false
+    local down = require("gear").body():GetComponentByClass(StaticFindObject("/Script/Voyage.VoyageSurvivalComponent")):IsDead() and true or false
     if M.downSent and M.downSent.v == down and now() - M.downSent.at < 10 then return end
     M.downSent = { v = down, at = now() }
     net.send("npcdown", down and "1" or "0")
@@ -1155,7 +1155,7 @@ function M.handle(msg)
             or { X = tonumber(msg[5]) or 0, Y = tonumber(msg[6]) or 0, Z = tonumber(msg[7]) or 0 }
         local dead = false
         pcall(function()
-            dead = localPC().Pawn:GetComponentByClass(StaticFindObject("/Script/Voyage.VoyageSurvivalComponent")):IsDead()
+            dead = require("gear").body():GetComponentByClass(StaticFindObject("/Script/Voyage.VoyageSurvivalComponent")):IsDead()
         end)
         if dead then return true end
         local ok, err = pcall(function()

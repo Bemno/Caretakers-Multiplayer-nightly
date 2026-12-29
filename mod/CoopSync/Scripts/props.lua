@@ -853,6 +853,14 @@ local function sendWeld(comp, id)
     log("svetsad id %s på %s/%s, skickad", id, owner:GetFullName(), parent:GetFName():ToString())
 end
 
+-- Where a thing the game has fastened sits now, for the other game (snaps.lua).
+function M.sendFastened(actor)
+    local root = actor.RootComponent
+    local pc = actor:GetComponentByClass(cls(PERSIST_CLASS))
+    local id = alive.of(pc) and idOf(pc)
+    if id and alive.of(root:GetAttachParent()) then sendWeld(root, id) end
+end
+
 -- GetActorBounds has out parameters, which UE4SS 3.0.1 never frees (see
 -- boat.moveActor), and it ran 30 times a second while a crate was carried:
 -- each boat's bounds are kept for BOUNDS_SECONDS.
@@ -2017,6 +2025,14 @@ function M.tick()
             local pa = held:GetAttachParent()
             return StaticFindObject(MISC):IsPrimitiveWelded(held) or (pa ~= nil and pa:IsValid())
         end)
+        -- A snap socket takes the part out of the hand first and fastens it a moment later.
+        -- Handed over in between, it fell to the deck at the host and was welded there for
+        -- both, still linked to the socket (bench 2026-12-29).
+        if heldId and okF and not fixed and require("snaps").inSocket(held) then
+            M.snapWait = M.snapWait or now()
+            if now() - M.snapWait < 1.5 then return end
+        end
+        M.snapWait = nil
         if heldId and held:IsValid() and okF and fixed then
             -- The game's weld keeps the loose collision of the hand (type 5); welded
             -- crates here are type 22, which ignores the hull (bench 2026-12-06).
