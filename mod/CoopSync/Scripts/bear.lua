@@ -35,6 +35,13 @@ local carried = {}           -- key -> wire id of what it holds
 local making                 -- { key, before, x, y, z, t }
 local guestIds               -- host: local save id -> true
 local lastScan, lastList, lastPose = -100, -100, -100
+-- Whose the bears are has to follow the world to another host, so each player keeps a list
+-- of the own ones by the world's id, which is the same in both games (lobby.worldId). The
+-- ids are the ones in the host's world, the one that is saved.
+local WORLD_WAIT = 15
+local myIds                  -- save id -> true, nil until read; myRead: the file was there
+local myRead, startedAt = false, nil
+local wireIds = {}           -- guest: key -> the host's save id
 
 local function me() return isHost and "host" or "guest" end
 local function pathOf(o) return o:GetFullName():match("%S+%s+(%S+)") end
@@ -48,6 +55,17 @@ local function actorOf(key)
 end
 
 local function mine(key) return roles[key] == me() end
+
+M.actor = actorOf
+function M.each(fn)
+    for key in pairs(bears) do
+        local a = roles[key] and actorOf(key)
+        if a then
+            local ok, err = pcall(fn, key, a, mine(key))
+            if not ok then log("björn: %s: %s", key, tostring(err)) end
+        end
+    end
+end
 
 function M.isCompanion(a)
     local c = StaticFindObject(COMPANION)
@@ -74,6 +92,45 @@ local function saveFile()
     if not f then return end
     for id in pairs(guestIds) do f:write(id, "\n") end
     f:close()
+end
+
+local function minePath(id) return "ue4ss/Mods/CoopSync/io/" .. ioName .. "/bjornmina_" .. id .. ".txt" end
+
+local function loadMine()
+    myIds = {}
+    local ids = { lobby.worldId() }
+    for _, id in ipairs(lobby.worldFrom() or {}) do ids[#ids + 1] = id end
+    for _, id in ipairs(ids) do
+        local f = io.open(minePath(id), "r")
+        if f then
+            for line in f:lines() do if line:match("^%-?%d+$") then myIds[line] = true end end
+            f:close()
+            myRead = true
+            log("björn: egna björnar lästa ur bjornmina_%s.txt", id)
+            return
+        end
+    end
+end
+
+local function keepMine()
+    local world = lobby.worldId()
+    if not (myIds and world) then return end
+    local new = not myRead and next(bears) ~= nil
+    for key, b in pairs(bears) do
+        local id = isHost and b.id or wireIds[key]
+        if id and mine(key) and not myIds[id] then myIds[id], new = true, true end
+    end
+    if not new then return end
+    local f = io.open(minePath(world), "w")
+    if not f then return end
+    for id in pairs(myIds) do f:write(id, "\n") end
+    f:close()
+    myRead = true
+end
+
+local function hostRole(id)
+    if myRead then return myIds[id] and "host" or "guest" end
+    return guestIds[id] and "guest" or "host"
 end
 
 local function calmDown(a)
@@ -175,7 +232,7 @@ local function scan()
                         key = props.wire(id)
                     end
                     bears[key] = { path = path, id = id, new = new }
-                    if isHost then roles[key] = guestIds[id] and "guest" or "host"
+                    if isHost then roles[key] = new and "host" or hostRole(id)
                     elseif new then roles[key] = "guest" end
                     log("björn: %s (%s) %s, %s", key, path:match("[^.]+$"), new and "ny här" or "ur sparningen", roles[key] or "ägare okänd")
                 end
@@ -239,6 +296,12 @@ local function sendList()
         end
     end
     if #out > 0 then net.send("bears", table.concat(out, ";")) end
+    if isHost then
+        local ids = {}
+        for key, b in pairs(bears) do ids[#ids + 1] = key .. "=" .. b.id end
+        if #ids > 0 then net.send("bearids", table.concat(ids, ";")) end
+    end
+    keepMine()
 end
 
 local function wireOfItem(item)
@@ -288,6 +351,10 @@ end
 function M.tick()
     if not guestIds then loadFile() end
     local t = now()
+    startedAt = startedAt or t
+    if not myIds then
+        if lobby.worldId() then loadMine() elseif isHost and t - startedAt < WORLD_WAIT then return end
+    end
     if t - lastScan >= SCAN_EVERY then
         lastScan = t
         scan()
@@ -411,6 +478,9 @@ function M.handle(msg)
             end
         end
         return true
+    elseif kind == "bearids" then
+        for k, id in (key or ""):gmatch("([^;=]+)=(%-?%d+)") do wireIds[k] = id end
+        return true
     elseif kind == "bearcmd" then
         local a = mine(key) and actorOf(key)
         local b = tonumber(msg[4])
@@ -427,12 +497,12 @@ end
 function M.peerJoined()
     for _, b in pairs(bears) do settled[b.path] = true end
     bears, roles, buf, offset, heldByPeer, shown, carried, making = {}, {}, {}, {}, {}, {}, {}, nil
-    lastScan = -100
+    lastScan, wireIds = -100, {}
 end
 
 function M.reset()
     M.peerJoined()
-    settled, calm, guestIds = {}, {}, nil
+    settled, calm, guestIds, myIds, myRead, startedAt = {}, {}, nil, nil, false, nil
     lastList, lastPose = -100, -100
 end
 

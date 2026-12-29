@@ -42,12 +42,12 @@ def events(u):
 
 
 def test_newer_release_is_offered_and_downloaded(tmp_path):
-    u = update.Updater(mod(tmp_path), fake(release("v0.3.0")))
+    u = update.Updater(mod(tmp_path), fake(release("v0.3.00")))
     u.check()
-    assert events(u) == ["update|0|available|0.3.0"]
+    assert events(u) == ["update|0|available|0.3.00"]
     u.command(["get"])
     ev = events(u)
-    assert ev[-1] == "update|0|ready|0.3.0" and "update|0|progress|100" in ev
+    assert ev[-1] == "update|0|ready|0.3.00" and "update|0|progress|100" in ev
     assert open(u.ready, "rb").read() == SETUP
 
 
@@ -60,7 +60,7 @@ def test_same_or_older_is_quiet(tmp_path):
 def test_asked_check_answers_when_up_to_date(tmp_path):
     u = update.Updater(mod(tmp_path), fake(release("v0.2.5")))
     u.command(["check"])
-    assert events(u) == ["update|0|latest|0.2.5"]
+    assert events(u) == ["update|0|latest|0.2.05"]
 
 
 def test_asked_check_without_ini_says_unavailable(tmp_path):
@@ -83,7 +83,7 @@ def test_disabled_ini(tmp_path):
 
 
 def test_bad_checksum_is_refused(tmp_path):
-    u = update.Updater(mod(tmp_path), fake(release("v0.3.0", digest="sha256:" + "0" * 64)))
+    u = update.Updater(mod(tmp_path), fake(release("v0.3.00", digest="sha256:" + "0" * 64)))
     u.check()
     events(u)
     u.command(["get"])
@@ -122,11 +122,11 @@ def test_wine_installs_the_manual_zip(tmp_path, monkeypatch):
     (d / "coopnet").mkdir()
     (d / "coopnet" / "coopnet.exe").write_bytes(b"MZ old")
     data = _zip("0.3.0")
-    u = update.Updater(d, fake(wine_release("v0.3.0", data), data), wine=True)
+    u = update.Updater(d, fake(wine_release("v0.3.00", data), data), wine=True)
     u.check()
-    assert events(u) == ["update|0|available|0.3.0"]
+    assert events(u) == ["update|0|available|0.3.00"]
     u.command(["get"])
-    assert events(u)[-1] == "update|0|ready|0.3.0"
+    assert events(u)[-1] == "update|0|ready|0.3.00"
     assert u.ready.endswith("-manual.zip")
     assert u.install()
     assert (d / "coopnet" / "coopnet.exe").read_bytes() == b"MZ new"
@@ -135,7 +135,7 @@ def test_wine_installs_the_manual_zip(tmp_path, monkeypatch):
     assert (d / "Scripts" / "main.lua").read_text() == "-- 0.3.0"
     assert not (tmp_path.parent / "outside.txt").exists()
     assert started == ["steam://rungameid/1783560"]
-    update.Updater(d, fake(wine_release("v0.3.0", data), data), wine=True)
+    update.Updater(d, fake(wine_release("v0.3.00", data), data), wine=True)
     assert not list(d.rglob("*.old"))
 
 
@@ -143,8 +143,8 @@ def test_wine_without_ini_reads_release_lua(tmp_path):
     d = mod(tmp_path, version=None)
     (d / "Scripts").mkdir()
     (d / "Scripts" / "release.lua").write_text('return "0.2.30"\n')
-    assert update.Updater(d, fake(release("v0.3.0")), wine=True).version == (0, 2, 30)
-    assert not update.Updater(d, fake(release("v0.3.0")), wine=False).enabled
+    assert update.Updater(d, fake(release("v0.3.00")), wine=True).version == (0, 2, 30)
+    assert not update.Updater(d, fake(release("v0.3.00")), wine=False).enabled
 
 
 def test_old_ini_loses_to_newer_release_lua(tmp_path):

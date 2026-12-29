@@ -804,7 +804,52 @@ function M.plugLost(c, key, a, b)
     return false
 end
 
+-- A player put back by the friend from far off (respawn, 850 m) had the boat's cables come
+-- apart in their own game while it loaded, standing next to them. Some 40 were sent as
+-- pulled out, the host took its own apart and the cable came back as items (report
+-- 20261228-002453-6bcf). After a jump only an end in the player's hand counts as pulled;
+-- what the game has not plugged in again by itself afterwards is plugged in here.
+M.jump = { FAR = 5000, SPEED = 5000, GRACE = 20, untilT = 0, kept = {} }
+
+function M.jump.watch()
+    local pawn = localPC().Pawn
+    if not (pawn and pawn:IsValid()) then return end
+    local l, t, was = pawn:K2_GetActorLocation(), now(), M.jump.at
+    M.jump.at = { X = l.X, Y = l.Y, Z = l.Z, t = t }
+    if not was then return end
+    local d = math.sqrt((l.X - was.X) ^ 2 + (l.Y - was.Y) ^ 2 + (l.Z - was.Z) ^ 2)
+    if d < M.jump.FAR or d < M.jump.SPEED * (t - was.t) then return end
+    M.jump.untilT = t + M.jump.GRACE
+    log("kablar: jag flyttades %.0f m, ändar som lossnar av sig själva skickas inte på %d s", d / 100, M.jump.GRACE)
+end
+
+-- True when the change is the world loading, not the player.
+function M.jump.quiet(c, key, prev, st, a, b)
+    local kept = M.jump.kept[key]
+    if now() >= M.jump.untilT or not (kept or plugCount(st) < plugCount(prev)) then return false end
+    local okH, held = pcall(looseEnd, c, a, b)
+    if okH and held == "1" then M.jump.kept[key] = nil return false end
+    if not kept then
+        kept = {}
+        kept.a, kept.b = prev:match("^(.-)|(.-)|")
+        M.jump.kept[key] = kept
+    end
+    -- Plugged somewhere it was not before: the player's doing.
+    if (a ~= "-" and a ~= kept.a) or (b ~= "-" and b ~= kept.b) then M.jump.kept[key] = nil return false end
+    return true
+end
+
+function M.jump.restore(c, key, a, b)
+    local kept = M.jump.kept[key]
+    if not kept or now() < M.jump.untilT then return end
+    M.jump.kept[key] = nil
+    if a == kept.a and b == kept.b then return end
+    log("kabel %s: fortfarande lös efter flytten (%s|%s), kopplas in igen i %s|%s", key, a, b, kept.a, kept.b)
+    M.jump.plug(c, key, kept.a, kept.b)
+end
+
 local function pollCables()
+    pcall(M.jump.watch)
     if #pendingCables > 0 then return end
     if not pass then
         if now() - lastPoll < CABLE_POLL_SECONDS then return end
@@ -971,6 +1016,12 @@ local function pollCables()
                         plugsChanged = false
                     end
                 end
+                if not first and prev and plugsChanged and not c.bMooringCable and (applyingCable[key] or 0) <= now()
+                    and M.jump.quiet(c, key, prev, st, a, b) then
+                    prev = st
+                    plugsChanged = false
+                end
+                M.jump.restore(c, key, a, b)
                 -- An end that comes out with no player within 50 m is the world loading
                 -- or unloading around it: a guest back from 1.4 km away sent two cables
                 -- on the boat as unplugged and the host remade them (bench 2026-12-17;
@@ -1087,7 +1138,7 @@ local INV_CLASS = "/Script/Voyage.VoyageBaseInventoryComponent"
 local MODULE_CLASS = "/Script/Voyage.VoyageModuleComponent"
 local CHARGE_SECONDS, CHARGE_RADIUS, CHARGE_BATCH = 2, 6000, 25
 local lastCharge, chargeSent = -100, {}
-local typesOf = {}   -- module key -> resource types with a capacity (fixed per module)
+local typesOf = {}   -- module key#component -> resource types with a capacity (fixed per module)
 local agreed = {}    -- guest: "key|type" -> level both games last had
 
 -- Custom1-3 are a machine's own working state, not a store: the recycler's
@@ -1100,15 +1151,33 @@ local CUSTOM_TYPES = { [7] = true, [8] = true, [9] = true }
 -- his report 20261220-220348: "279.5 -> 103.1"). It never goes back from the guest.
 M.ENGINE_ENERGY = 5
 
+-- The Exodus rocket has a module each for electricity, methane and oxygen. Only the
+-- actor's first module was read and set, so its fuel stood at 0 on the other player's
+-- screens (player report 2026-12-27).
+function M.holderOf(a, t)
+    local cls = StaticFindObject(MODULE_CLASS)
+    local first = a:GetComponentByClass(cls)
+    if not (first and first:IsValid()) or first:GetMaxResourceAmount(t) > 0 then return first end
+    for _, e in ipairs(a:K2_GetComponentsByClass(cls) or {}) do
+        local m = e.get and e:get() or e
+        if m:IsValid() and m:GetMaxResourceAmount(t) > 0 then return m end
+    end
+    return first
+end
+-- The rocket's consoles stand up to 260 m from it.
+M.ROCKET_RADIUS = 40000
+
 local function resourceTypes(key, m)
-    local t = typesOf[key]
+    local id = key .. "#" .. m:GetFName():ToString()
+    local t = typesOf[id]
     if t then return t end
     t = {}
     for i = 0, 31 do
         local okM, max = pcall(function() return m:GetMaxResourceAmount(i) end)
-        if okM and max and max > 0 and not CUSTOM_TYPES[i] then t[#t + 1] = i end
+        if okM and max and max > 0 and not CUSTOM_TYPES[i]
+            and M.holderOf(m:GetOwner(), i):GetAddress() == m:GetAddress() then t[#t + 1] = i end
     end
-    typesOf[key] = t
+    typesOf[id] = t
     return t
 end
 
@@ -1149,6 +1218,11 @@ local function sendCharges()
     if #centres == 0 then return end
     local character = StaticFindObject("/Script/Engine.Character")
     local ok, found = pcall(require("native").all, "VoyageModuleComponent", 0x30)
+    local okR, rocket = pcall(function()
+        local r = require("native").first("BP_Rocket_Functional_C")
+        return r and r:IsValid() and r:GetAddress()
+    end)
+    rocket = okR and rocket
     local batch = {}
     local function flush()
         if #batch > 0 then net.send("charge", table.concat(batch, ";")) batch = {} end
@@ -1162,8 +1236,9 @@ local function sendCharges()
             if not (a and a:IsValid()) then return end
             local l = a:K2_GetActorLocation()
             local near = false
+            local radius = rocket and a:GetAddress() == rocket and M.ROCKET_RADIUS or CHARGE_RADIUS
             for _, c in ipairs(centres) do
-                if (c.X - l.X) ^ 2 + (c.Y - l.Y) ^ 2 + (c.Z - l.Z) ^ 2 < CHARGE_RADIUS ^ 2 then near = true break end
+                if (c.X - l.X) ^ 2 + (c.Y - l.Y) ^ 2 + (c.Z - l.Z) ^ 2 < radius ^ 2 then near = true break end
             end
             if not near or a:IsA(character) or m:GetFullName():find("Default__", 1, true) then return end
             local key = keyOf(a)
@@ -1409,6 +1484,7 @@ local function receiveCharges(msg)
                 local t, host = tonumber(ts), tonumber(v)
                 if not CUSTOM_TYPES[t] and not M.HAND.justTold(key .. "|" .. t) then
                     local k = key .. "|" .. t
+                    m = M.holderOf(a, t)
                     local mine, was = m:GetTotalResourcesAmountForType(t), agreed[k]
                     local tol = math.max(1, host * 0.02)
                     if (t ~= 0 or feedsMe(key)) and t ~= M.ENGINE_ENERGY and was and math.abs(mine - was) > math.abs(host - was) + tol then
@@ -1437,6 +1513,7 @@ local function receiveChargeBack(msg)
             for ts, v in list:gmatch("(%d+):([%d%.%-]+)") do
                 local t, want = tonumber(ts), tonumber(v)
                 if t ~= M.ENGINE_ENERGY then
+                    m = M.holderOf(a, t)
                     local cur = m:GetTotalResourcesAmountForType(t)
                     setLevel(m, t, want)
                     log("nivå %s typ %d från gästen: %.1f -> %.1f", key, t, cur, m:GetTotalResourcesAmountForType(t))
@@ -2180,6 +2257,7 @@ local MISSING_WAIT = 6
 
 local function handleCable(msg)
     local key, class = msg[3], msg[4]
+    M.jump.kept[key] = nil
     limited[key] = nil
     local sockA, sockB = bodyEnd(msg[5]), bodyEnd(msg[6])
     local maxLen, len = tonumber(msg[7]), tonumber(msg[8])
@@ -3173,6 +3251,7 @@ end
 M.findSocket, M.stateOf, M.keyOf, M.resolve = findSocket, stateOf, keyOf, resolve
 M.resolveKey = resolve
 M.keyOf = keyOf
+M.jump.plug = function(c, key, a, b) applyCable(c, key, a, b) end
 -- "<key>#<socket name>", as cables name sockets (placed.lua).
 function M.socketKeyOf(sock)
     local owner = sock:GetOwner()
@@ -3277,6 +3356,7 @@ function M.reset()
     require("levelmade").reset()
     M.seenKeys = {}
     M.lost = {}
+    M.jump.at, M.jump.untilT, M.jump.kept = nil, 0, {}
 end
 
 return M

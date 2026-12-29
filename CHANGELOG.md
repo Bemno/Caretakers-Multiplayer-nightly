@@ -1,20 +1,51 @@
 # Changelog
 
-## 0.2.99-n8 — 2026-12-28
+## 0.3.00-n1 — 2026-12-29
 
-An experimental option for 4 players, off by default, and a "game is full" message for a player without a place. Both players need this version.
+Steam's Join game works from inside a world, the "host is gone" buttons work, loose scrap is the same for both, and the gyrocopter behaves for the passenger. Both players need this version.
 
-- New (experimental): Multiplayer options > Experimental: 4 players. The host can open the session for 4 players (host and 3 guests). The connection, the player limit and the world transfer to each guest work for the extra guests; most of the in-game sync is still written for 2 players, so with 3 or 4 players things can be missing or wrong in the other games. Off by default: with it off, nothing changes and the game stays for 2 players. The host chooses; all players need the same version
-- New: a player who cannot get in because the host has no free place now sees "The game is full. Waiting for a free place…" instead of "Joining…" forever
-- Fork note: this is Vxlancity's fork of the nightly. The 4-player option is experimental and is not in Bemno's repository
+- New: Steam's Join game from inside a world asks first, then takes you out and into the other player's game (AgentKush)
+- Fix: Wait and Quit in "The host is gone" did nothing (AgentKush)
+- Bug reports ask the other player before their logs are sent, crash dumps are a separate choice, and the menu tabs no longer flicker (AgentKush)
+- New: the host chooses per world whether the guest also pays for building (most votes in the poll)
+- The bear's hat and backpack are the same for both
+- Fix: loose scrap and junk could lie in different places, or be there twice, for the two players
+- Fix: several gyrocopter faults when it is built, ridden and taken apart
+- The rocket's power, methane and oxygen show the same for both, and the other player sees the parts in the recycler while it runs
+- A clearer message when an antivirus has removed coopnet.exe, and no false crash question after it
 
-## 0.2.99-n7 — 2026-12-28
+## 0.2.99 — 2026-12-28
 
-Rolling enemies now open up and explode for the player who joined too, scrapped things no longer leave a copy behind, and cables that came loose after loading are plugged in again. Both players need this version.
+A big one: a calmer boat you can move around on while the other player drives, enemies that go for both of you, and fewer things that vanish or come loose. Both players need this version.
 
-- Fix: rolling enemies stand up on their legs to shoot and explode when they die, for both players. Their wrecks no longer come back after being removed.
-- Fix: tables, chairs and scrap the host took apart soon after they appeared were still sent to the other player, who was left with a copy only they could see.
-- Fix: cables that lost one end every time the world was loaded were left loose as "too short". They are now made long enough and plugged in again, up to the game's own limit of 20 m. Tested with cables set up to look like this, not yet with a player's own save, so please tell us if yours still come loose.
+**Boat**
+- Fix: the boat could thrash around when the passenger dropped something inside the hull
+- Fix: the boat no longer jumps for the passenger when a game stutters
+- Walk the stairs and carry things on deck at full speed (a barrel can still slip below about 30 fps)
+- Fix: modules built next to the boat were attached to it for the other player
+
+**Cables**
+- Fix: the boat's cables could come loose for both when the guest was moved a long way to it
+- Fix: cables that came loose at every load are plugged in again
+- Loose cable ends lie in the same place for both, and the guest's junction boxes stay
+
+**Enemies**
+- Sharks and enemies go for both players, like in singleplayer
+- Rolling enemies open up, explode and stay gone for the guest too
+- Small creatures are in about the same place for both, also those from before the guest joined
+
+**World**
+- Fix: scrap, crates and barrels vanished in front of the guest
+- Fix: scrapped furniture left a copy only the guest could see
+- Loot barrels and junk in the sea are the same for both
+- The other player's light stick gives light
+
+**Menu and connection**
+- A third player now sees "The game is full" instead of an endless "Joining…"
+- Warning when you have different mod versions
+- Multiplayer opens without other windows flashing first
+- Bigger text box for bug reports
+- Fix: a crash when the other player fired the electric pistol
 
 ## 0.2.98 — 2026-12-26
 

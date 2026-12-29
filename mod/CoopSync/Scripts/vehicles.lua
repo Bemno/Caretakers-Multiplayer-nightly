@@ -28,20 +28,35 @@ local physicsOff = {}       -- key -> true while this game's copy follows
 local lastScan = -100
 local driving               -- key of the vehicle this player drives
 local peerDrives = {}       -- key -> time of the last veh saying the other player drives it
+local taken = {}            -- key -> path of the copy marked taken while the other player sits in it
+local riding = {}           -- key -> boat key: standing on a followed boat, fastened to it
 
 local function pathOf(obj)
     return obj:GetFullName():match("%S+%s+(%S+)")
 end
 
+-- By the wire name: one built this session has another save id in each game, and
+-- the other player's copy stood still while its driver flew off (report 20261228-140109-3450).
 local function keyOf(a)
     local pc = a:GetComponentByClass(StaticFindObject(PERSIST_CLASS))
     local id = pc and pc:IsValid() and pc.PersistentUniqueId
-    if id and id ~= 0 then return "v" .. tostring(id) end
+    if id and id ~= 0 then return "v" .. require("props").wire(tostring(id)) end
+end
+
+-- One just built gets its wire name a moment after it is first seen.
+local function rename(old, new)
+    log("fordon: %s heter nu %s", old, new)
+    for _, t in ipairs({ owner, sent, remote, physicsOff, peerDrives, taken, riding }) do
+        if t[new] == nil then t[new] = t[old] end
+        t[old] = nil
+    end
+    if driving == old then driving = new end
 end
 
 local function scan()
     lastScan = now()
-    local fresh = {}
+    local fresh, was = {}, {}
+    for key, p in pairs(vehicles) do was[p] = key end
     local boatCls, droneCls = StaticFindObject(BOAT_CLASS), StaticFindObject(DRONE_CLASS)
     local ok, found = pcall(native.all, "VoyageVehiclePawn", 0x10)
     for _, a in ipairs((ok and found) or {}) do
@@ -53,7 +68,8 @@ local function scan()
             if droneCls and droneCls:IsValid() and a:IsA(droneCls) then return end
             local key = keyOf(a)
             if key then
-                if not vehicles[key] then log("fordon: %s (%s)", key, a:GetClass():GetFName():ToString()) end
+                if was[p] and was[p] ~= key then rename(was[p], key)
+                elseif not vehicles[key] then log("fordon: %s (%s)", key, a:GetClass():GetFName():ToString()) end
                 fresh[key] = p
             end
         end)
@@ -89,7 +105,6 @@ local function f1(v) return string.format("%.1f", v or 0) end
 -- with physics off and carries nothing, so the gyro stayed where it stood, fell off
 -- when the other player drove away and was destroyed by the game (bench 2026-12-17).
 -- Fastened to the boat while it follows, let go when this game moves the boat again.
-local riding = {}           -- key -> boat key
 local rideErr = false
 local function boatKeyOf(b)
     local pc = b:GetComponentByClass(StaticFindObject(PERSIST_CLASS))
@@ -239,7 +254,7 @@ end
 
 function M.reset()
     riding = {}
-    vehicles, owner, sent, remote, physicsOff, lastScan, driving, peerDrives = {}, {}, {}, {}, {}, -100, nil, {}
+    vehicles, owner, sent, remote, physicsOff, lastScan, driving, peerDrives, taken = {}, {}, {}, {}, {}, -100, nil, {}, {}
     durSeen, durSet, durAt = {}, {}, -100
 end
 
@@ -254,6 +269,9 @@ function M.tick()
     end
     if mine ~= driving then
         log("fordon: %s", mine and ("jag kör " .. mine) or ("lämnade " .. tostring(driving)))
+        -- One that stood still while its driver sat in it counted as at rest: nothing
+        -- was sent after getting out, and it stayed taken for the other player (report 20261228-135537-924d).
+        if driving then sent[driving] = nil end
         if mine and peerDrives[mine] and now() - peerDrives[mine] < 2 then log("fordon %s: jag satte mig fast den andra sitter i den", mine) end
         driving = mine
     end
@@ -308,7 +326,8 @@ function M.handle(msg)
     -- IsPossessed alone did not stop the second player (user 2026-12-01): the
     -- copy's own interaction (enter) is switched off as well.
     local drives = msg[10] == "1"
-    if a and drives ~= (peerDrives[key] ~= nil) then
+    if a and drives ~= (taken[key] == vehicles[key]) then
+        taken[key] = drives and vehicles[key] or nil
         pcall(function() a.IsPossessed = drives end)
         local okI, errI = pcall(function() a.InteractiveObject:SetInteractiveState(not drives) end)
         log("fordon %s: den andra %s, kopian upptagen %s, insteg %s", key, drives and "sitter i" or "klev ur", tostring(a.IsPossessed),

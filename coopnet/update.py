@@ -45,7 +45,7 @@ def order(version):
 
 
 def show(version):
-    return ".".join(map(str, version[:3])) + (f"-n{version[3]}" if is_nightly(version) else "")
+    return "{}.{}.{:02d}".format(*version) + (f"-n{version[3]}" if is_nightly(version) else "")
 
 
 def read_ini(path):

@@ -372,7 +372,7 @@ end
 
 -- queued: fabricators whose queue is this game's; printing: the piece last told of;
 -- shown: the other player's print on this copy.
-function M.reset() M.spin, M.spinSent, M.belt, M.queued, M.printing, M.shown = {}, {}, {}, {}, {}, {} machinePaths, machines, lastScan, jobOwner, peerDist, claimSent, handedOut, nearAt = {}, {}, -100, {}, {}, {}, {}, {} end
+function M.reset() M.spin, M.spinSent, M.belt, M.queued, M.printing, M.shown = {}, {}, {}, {}, {}, {} machinePaths, machines, lastScan, jobOwner, peerDist, claimSent, handedOut, nearAt = {}, {}, -100, {}, {}, {}, {}, {} M.forgetChew() end
 M.queued, M.printing, M.shown = {}, {}, {}
 
 -- The recycler's rollers turned only for the player running it (user 2026-11-21): its speed
@@ -398,7 +398,123 @@ local function sendSpin()
     end
 end
 
+-- What a recycler is chewing: the pieces in its intake (about a second each) and the
+-- strip of lights for how far it has come. Only the game that grinds has them, and a thing
+-- thrown in is ground before the other game hears of it (report 20261227-123531-5f04).
+local CHEW_EVERY, CHEW_LOST, CHEW_MAX = 0.1, 1.5, 6
+local MESH_COMPONENT = "/Script/Engine.StaticMeshComponent"
+local KML = "/Script/Engine.Default__KismetMathLibrary"
+local STRIP = "Parameter Value Current"
+local chewSent, chewAt = {}, -100   -- recycler path -> last message sent
+local chewMeshes = require("native").heldMap()
+local chewed = {}                   -- recycler path -> { at, parts = { { mesh, path } } }
+
+local function chewText(a)
+    local parts, frame = {}, a:GetTransform()
+    a.RecyclingComponents:ForEach(function(_, e)
+        local c = e:get()
+        if #parts >= CHEW_MAX or not (c and c:IsValid()) then return end
+        local mesh = c.StaticMesh
+        if not (mesh and mesh:IsValid()) then return end
+        local t = StaticFindObject(KML):MakeRelativeTransform(c:K2_GetComponentToWorld(), frame)
+        local l, q, k = t.Translation, t.Rotation, t.Scale3D
+        -- Let go when it is ground up, a piece stands at the world's origin for a moment.
+        if math.abs(l.X) + math.abs(l.Y) + math.abs(l.Z) > 1000 then return end
+        parts[#parts + 1] = string.format("%s,%.1f,%.1f,%.1f,%.3f,%.3f,%.3f,%.3f,%.2f,%.2f,%.2f", pathOf(mesh),
+            l.X, l.Y, l.Z, q.X, q.Y, q.Z, q.W, k.X, k.Y, k.Z)
+    end)
+    return table.concat(parts, ";")
+end
+
+local function sendChew()
+    if now() - chewAt < CHEW_EVERY then return end
+    chewAt = now()
+    for _, m in ipairs(machines) do
+        local a = m.recycler and StaticFindObject(m.actor)
+        if a and a:IsValid() then
+            local busy = a.CurrentProgressMax > 0 or a.RecyclingComponents:GetArrayNum() > 0
+            if busy or chewSent[m.actor] then
+                local text = busy and string.format("%.2f", a.BP_LightStripComponent[STRIP]) .. "|" .. chewText(a) or nil
+                if text ~= chewSent[m.actor] then
+                    chewSent[m.actor] = text
+                    local strip, parts = (text or "-|"):match("^([^|]*)|(.*)$")
+                    net.send("recchew", props.wire(boxes.idOfActor(a)), strip, parts)
+                end
+            end
+        end
+    end
+end
+
+local function dropPart(part)
+    local c = part and StaticFindObject(part.path)
+    if c and c:IsValid() then c:K2_DestroyComponent(c) end
+end
+
+local function showChew(id, strip, text)
+    local pc = props.findById(id)
+    local a = pc and pc:IsValid() and pc:GetOwner()
+    if not (a and a:IsValid()) then return end
+    local path = pathOf(a)
+    local s = chewed[path] or { parts = {} }
+    chewed[path] = s
+    s.at = now()
+    s.strip = tonumber(strip) or 0
+    local n = 0
+    for entry in text:gmatch("[^;]+") do
+        local mesh, rest = entry:match("^([^,]+),(.+)$")
+        local v = {}
+        for x in rest:gmatch("[^,]+") do v[#v + 1] = tonumber(x) end
+        n = n + 1
+        local part = s.parts[n]
+        if part and part.mesh ~= mesh then dropPart(part) part, s.parts[n] = nil, nil end
+        local c = part and StaticFindObject(part.path)
+        local at = { Translation = { X = v[1], Y = v[2], Z = v[3] }, Rotation = { X = v[4], Y = v[5], Z = v[6], W = v[7] },
+            Scale3D = { X = v[8], Y = v[9], Z = v[10] } }
+        if c and c:IsValid() then
+            c:K2_SetRelativeTransform(at, false, {}, true)
+        else
+            local asset = chewMeshes[mesh] or StaticFindObject(mesh)
+            if not (asset and asset:IsValid()) then
+                -- A mesh is found by its whole path only, not by the package as an item is.
+                local ok, loaded = pcall(LoadAsset, mesh)
+                asset = ok and loaded or nil
+            end
+            if asset and asset:IsValid() then
+                chewMeshes[mesh] = asset
+                c = a:AddComponentByClass(StaticFindObject(MESH_COMPONENT), true, at, false)
+                c:SetCollisionEnabled(0)
+                c:SetStaticMesh(asset)
+                c:K2_AttachToComponent(a.RootComponent, FName("None"), 0, 0, 0, false)
+                c:K2_SetRelativeTransform(at, false, {}, true)
+                s.parts[n] = { mesh = mesh, path = pathOf(c) }
+            end
+        end
+    end
+    for i = #s.parts, n + 1, -1 do dropPart(s.parts[i]) s.parts[i] = nil end
+end
+
+-- The copy's own recycler, with nothing in it, puts its strip out every frame.
+local function lightStrips()
+    for path, s in pairs(chewed) do
+        local a = s.strip and StaticFindObject(path)
+        if a and a:IsValid() and a.CurrentProgressMax == 0 then a.BP_LightStripComponent:UpdateProgress(s.strip) end
+        if s.strip == 0 then s.strip = nil end
+    end
+end
+
+function M.forgetChew() chewSent, chewed = {}, {} end
+
+local function dropLostChew()
+    for path, s in pairs(chewed) do
+        if now() - s.at > CHEW_LOST then
+            for _, part in pairs(s.parts) do dropPart(part) end
+            chewed[path] = nil
+        end
+    end
+end
+
 function M.frame()
+    if next(chewed) then pcall(lightStrips) end
     local t = now()
     local dt = math.min(t - (M.spunAt or t), 0.1)
     M.spunAt = t
@@ -423,6 +539,9 @@ function M.tick()
     arm()
     watchOutputs()
     pcall(sendSpin)
+    local ok, err = pcall(sendChew)
+    if not ok then log("maskiner: kvarnens intag: %s", tostring(err)) end
+    pcall(dropLostChew)
 end
 
 function M.handle(msg)
@@ -435,6 +554,11 @@ function M.handle(msg)
         local pc = props.findById(msg[3])
         local a = pc and pc:IsValid() and pc:GetOwner()
         if a and a:IsValid() then M.spin[pathOf(a)] = { v = tonumber(msg[4]) or 0, at = now() } end
+        return true
+    end
+    if kind == "recchew" then
+        local ok, err = pcall(showChew, msg[3], msg[4], msg[5] or "")
+        if not ok then log("maskiner: den andras intag: %s", tostring(err)) end
         return true
     end
     if kind == "fabshow" then

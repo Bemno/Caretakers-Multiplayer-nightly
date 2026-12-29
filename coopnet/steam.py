@@ -111,11 +111,6 @@ class SteamLink:
         self.utils = c_void_p(dll.SteamAPI_SteamNetworkingUtils_SteamAPI_v004())
         rates = [self.set_global_int(CONFIG_SEND_RATE_MAX, SEND_RATE_MAX), self.set_global_int(CONFIG_SEND_RATE_MIN, SEND_RATE_MIN)]
         print(f"coopnet: Steam SendRateMin/Max satta: {rates}", flush=True)
-        # 2 players: one guest (`peer`). EXPERIMENTAL 4 players: the host keeps
-        # up to 3 guests in `peers` (set_max_guests, from the mod's option
-        # experimental_4players). By default nothing changes.
-        self.peers = {}
-        self.max_guests = 1
         self.peer = None
         self.peer_heard = 0.0
         self.events = []
@@ -241,46 +236,10 @@ class SteamLink:
     def invite(self, friend_id, connect):
         return self.dll.SteamAPI_ISteamFriends_InviteUserToGame(self.friends_if, int(friend_id), connect.encode())
 
-    # --- peers: one guest as before, up to 3 on the host with the experimental
-    # 4-player option. `peer` stays the first guest so older code and tests
-    # read the same thing.
-
-    @property
-    def peer(self):
-        peers = getattr(self, "peers", None)
-        if peers:
-            return next(iter(peers))
-        return getattr(self, "_peer", None)
-
-    @peer.setter
-    def peer(self, value):
-        self._peer = value
-        self.peers = {} if value is None else {value: getattr(self, "peer_heard", 0.0)}
-
-    def _peer_table(self):
-        peers = getattr(self, "peers", None)
-        if peers is None:
-            peers = {}
-            single = getattr(self, "_peer", None)
-            if single is not None:
-                peers[single] = getattr(self, "peer_heard", 0.0)
-            self.peers = peers
-        return peers
-
-    def set_max_guests(self, n):
-        """How many guests the host takes at once: 1 (2 players, default) or up to 3 (experimental 4 players)."""
-        self.max_guests = max(1, int(n))
-
-    def guest_count(self):
-        return len(self._peer_table())
-
-    def send_to(self, peer, data, reliable=True):
-        if peer is not None:
-            self._send_to(peer, data, reliable)
-
     def send(self, data, reliable=True):
-        for peer in list(self._peer_table()):
-            self._send_to(peer, data, reliable)
+        if not self.peer:
+            return
+        self._send_to(self.peer, data, reliable)
 
     def _send_to(self, steam_id, data, reliable=True):
         flags = (SEND_RELIABLE if reliable else SEND_UNRELIABLE | SEND_NO_NAGLE) | SEND_AUTO_RESTART
@@ -288,10 +247,6 @@ class SteamLink:
         self.dll.SteamAPI_ISteamNetworkingMessages_SendMessageToUser(self.msgs, ctypes.byref(ident), data, len(data), flags, 0)
 
     def receive(self):
-        return [data for _, data in self.receive_from()]
-
-    def receive_from(self):
-        """(sender steam id, packet) pairs; receive() drops the sender."""
         out = []
         buf = self.buf
         while True:
@@ -300,30 +255,17 @@ class SteamLink:
                 m = buf[i].contents
                 data = ctypes.string_at(m.data, m.size)
                 sender, now = m.peer.steam_id, time.monotonic()
-                peers = self._peer_table()
-                # A guest already taken in: count it as heard.
-                if sender in peers:
-                    peers[sender] = now
+                # The first guest becomes the peer; a new one saying hello
+                # replaces a guest that has gone quiet (it restarted its game).
+                if self.peer is None or (sender != self.peer and data.startswith(b"hello|")
+                                         and now - self.peer_heard > PEER_QUIET):
+                    self.peer = sender
+                    self.events.append(f"steam|0|peer|{self.peer}".encode())
+                if sender == self.peer:
                     self.peer_heard = now
-                    out.append((sender, data))
-                    self.dll.SteamAPI_SteamNetworkingMessage_t_Release(buf[i])
-                    continue
-                # A new one saying hello: the first guest is taken in (2 players);
-                # a guest that has gone quiet (restarted its game) makes room for
-                # it. Extra players are told the game is full (upstream fix for the
-                # third player; with experimental_4players the extra place is open).
-                if data.startswith(b"hello|"):
-                    limit = getattr(self, "max_guests", 1)
-                    if len(peers) >= limit:
-                        for p in [p for p, t in peers.items() if now - t > PEER_QUIET]:
-                            del peers[p]
-                    if len(peers) < limit:
-                        peers[sender] = now
-                        self.peer_heard = now
-                        self.events.append(f"steam|0|peer|{sender}".encode())
-                        out.append((sender, data))
-                    else:
-                        self._send_to(sender, b"full|0")
+                    out.append(data)
+                elif data.startswith(b"hello|"):
+                    self._send_to(sender, b"full|0")
                 self.dll.SteamAPI_SteamNetworkingMessage_t_Release(buf[i])
             if n < 64:
                 return out

@@ -106,6 +106,7 @@ local function loot()
                             sack = a:GetClass():GetFName():ToString():find("Eggsack", 1, true) ~= nil,
                             saved = z.zero or placed or (okZ and zone ~= "None" and zone ~= ""),
                             zero = z.zero, h = z.h, name = z.name, paired = z.paired }
+                        if z.zero or not c.saved then props.loose[c.id] = true end
                     end
                 end
             end

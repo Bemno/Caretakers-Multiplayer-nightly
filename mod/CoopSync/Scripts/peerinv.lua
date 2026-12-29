@@ -277,6 +277,9 @@ local function pollBox()
     end
 end
 
+-- The bear's backpack uses them too (bearbag.lua).
+M.fingerprint, M.slotStates, M.writeStates, M.encodeStates, M.decodeStates = fingerprint, slotStates, writeStates, encodeStates, decodeStates
+
 function M.setName(text)
     wantedName = text
     pcall(applyName)

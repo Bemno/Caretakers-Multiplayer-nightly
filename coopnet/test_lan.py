@@ -102,3 +102,20 @@ def test_new_guest_after_old_went_quiet(monkeypatch):
         assert _until(lambda: host.receive() == [b"hello|2"], [host])
     finally:
         _close(host, guest, second)
+
+
+def test_third_player_is_told_the_game_is_full():
+    host, guest = _pair()
+    third = lan.LanLink(game_port=0, listen_port=47235, announce_to=("127.0.0.1", 47299))
+    try:
+        host.host("w", "H", "0.3")
+        guest.join("127.0.0.1:47220")
+        guest.send(b"hello|1")
+        assert _until(lambda: host.receive() == [b"hello|1"], [host])
+        third.join("127.0.0.1:47220")
+        third.send(b"hello|1")
+        assert _until(lambda: host.receive() or third.receive() == [b"full|0"], [host])
+        assert host.peer != third.sock.getsockname()
+        assert guest.receive() == []
+    finally:
+        _close(host, guest, third)

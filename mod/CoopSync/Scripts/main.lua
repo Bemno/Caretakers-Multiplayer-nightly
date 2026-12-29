@@ -1156,7 +1156,7 @@ local function handle(msg)
         end
         return
     end
-    if doors.handle(msg) or ladders.handle(msg) or questworld.handle(msg) or quests.handle(msg) or swarms.handle(msg) or props.handle(msg) or drops.handle(msg) or paint.handle(msg) or gear.handle(msg) or zap.handle(msg, puppet) or drone.handle(msg) or power.handle(msg) or mods.handle(msg) or prog.handle(msg) or build.handle(msg) or boat.handle(msg) or weather.handle(msg) or npc.handle(msg) or require("bear").handle(msg) or boxes.handle(msg) or machines.handle(msg) or repair.handle(msg) or vehicles.handle(msg) or lamp.handle(msg) or phone.handle(msg) or voice.handle(msg) or mapicons.handle(msg) or terminals.handle(msg) or peerinv.handle(msg) or peerpower.handle(msg) or anim.handle(msg) or ocean.handle(msg) or placed.handle(msg) or require("fornet").handle(msg) then return end
+    if doors.handle(msg) or ladders.handle(msg) or questworld.handle(msg) or quests.handle(msg) or require("snaps").handle(msg) or swarms.handle(msg) or props.handle(msg) or drops.handle(msg) or paint.handle(msg) or gear.handle(msg) or zap.handle(msg, puppet) or drone.handle(msg) or power.handle(msg) or mods.handle(msg) or prog.handle(msg) or build.handle(msg) or boat.handle(msg) or weather.handle(msg) or npc.handle(msg) or require("bear").handle(msg) or require("bearbag").handle(msg) or boxes.handle(msg) or machines.handle(msg) or repair.handle(msg) or vehicles.handle(msg) or lamp.handle(msg) or phone.handle(msg) or voice.handle(msg) or mapicons.handle(msg) or terminals.handle(msg) or peerinv.handle(msg) or peerpower.handle(msg) or anim.handle(msg) or ocean.handle(msg) or placed.handle(msg) or require("fornet").handle(msg) then return end
 end
 
 local sectionCost, sectionAt = {}, os.time()
@@ -1257,6 +1257,7 @@ local worldModules = {
     { "drone", function() return drone.load() end, "drönare-fel" },
     { "npc", function() return npc.tick() end, "npc-fel" },
     { "bear", function() return require("bear").tick() end, "björn-fel" },
+    { "bearbag", function() return require("bearbag").tick() end, "björnväska-fel" },
     { "swarms", function() return swarms.tick() end, "svärm-fel" },
     { "boxes", function() return boxes.tick() end, "lådor-fel" },
     { "machines", function() return machines.tick() end, "maskin-fel" },
@@ -1289,6 +1290,7 @@ local function tick()
     curLevel = level
     boat.inWorld = level == "VoyageWorld2"
     timed("lobby", lobby.tick)
+    timed("gå med", require("joinask").tick, lobby.inWorldFor())
     timed("grafik", grafik.tick)
     timed("vänner", friends.tick)
     if level == "Empty" then
@@ -1314,7 +1316,7 @@ local function tick()
         -- Left a world (the guest follows the host to a reload or another world):
         -- nothing of the old world carries over into the next one.
         early = {}
-        props.reset() power.reset() drops.reset() doors.reset() ladders.reset() questworld.reset() prog.reset() quests.reset()
+        props.reset() power.reset() drops.reset() doors.reset() ladders.reset() questworld.reset() prog.reset() quests.reset() require("snaps").reset()
     end
     if level == "Empty" then settledAt, calmSince, lastTickAt = nil, nil, nil end
     -- GetRealTimeSeconds starts over with each world: with the old stamps kept, no own
@@ -1322,7 +1324,7 @@ local function tick()
     if level == "Empty" then lastPosSent, posOffset, jitterPeak, posRelaxedAt = -100, nil, 0, nil posGap.lastRecv, posGap.lastSt = nil, nil end
     -- Freed with its world, but still held here and asked every frame on the title screen.
     if level == "Empty" then puppet, target, PP.helper, puppetOn, puppetPlaced = nil, nil, nil, false, nil end
-    if level == "Empty" then worldSince = nil posReady, posBuf = false, {} death.reset() inv.reset() build.reset() boat.reset() weather.reset() ocean.reset() swarms.reset() npc.reset() require("bear").reset() require("deckcarry").reset() loading.reset() boxes.reset() machines.reset() repair.reset() vehicles.reset() lamp.reset() phone.reset() voice.reset() paint.reset() gear.reset() zap.reset() drone.reset() mapicons.reset() terminals.reset() peerinv.reset() peerpower.reset() placed.reset() require("fornet").reset() hostlost.reset() require("alone").reset() return end
+    if level == "Empty" then worldSince = nil posReady, posBuf = false, {} death.reset() inv.reset() build.reset() boat.reset() weather.reset() ocean.reset() swarms.reset() npc.reset() require("bear").reset() require("bearbag").reset() require("deckcarry").reset() loading.reset() boxes.reset() machines.reset() repair.reset() vehicles.reset() lamp.reset() phone.reset() voice.reset() paint.reset() gear.reset() zap.reset() drone.reset() mapicons.reset() terminals.reset() peerinv.reset() peerpower.reset() placed.reset() require("fornet").reset() hostlost.reset() require("alone").reset() return end
     worldSince = worldSince or realTime()
     updateSettle()
     timed("rapportnot", reportstate.tick)
@@ -1353,6 +1355,7 @@ local function tick()
     timed("markör", markerTick, realTime())
     timed("uppdragsvärld", questworld.tick, realTime())
     timed("uppdrag", quests.tick, realTime())
+    timed("snäpp", require("snaps").tick, realTime())
     timed("moddar", mods.tick)
     timed("modds", require("modsync").tick)
     timed("däck", refreshDeck)
@@ -1411,6 +1414,7 @@ doors.init(net, log)
 ladders.init(net, log)
 questworld.init(net, log)
 quests.init(net, log, localPC)
+require("snaps").init(net, log)
 props.init(net, log, localPC, realTime)
 props.ioName = ioName
 drops.init(net, log, localPC, realTime, props)
@@ -1438,6 +1442,7 @@ local function setRole(r)
     doors.host = r == "host"
     npc.init(net, log, localPC, realTime, console, r == "host")
     require("bear").init(net, log, localPC, realTime, props, lobby, r == "host", ioName)
+    require("bearbag").init(net, log, realTime, r == "host", boxes, peerinv)
     boxes.init(net, log, localPC, realTime, props, r == "host")
     machines.init(net, log, localPC, realTime, props, boxes, r == "host")
     drops.machines = machines
@@ -1461,6 +1466,7 @@ lobby.onSendWorld = function() require("bear").peerJoined() props.peerJoined() p
 boat.onJump = function() pcall(power.boatJump) end
 friends.init(net, log, lobby, ioName)
 hostlost.init(log, localPC, lobby)
+require("joinask").init(log, localPC, lobby)
 menu.init(lobby, log, localPC, friends)
 death.init(log, localPC, function() return puppet end)
 pausemenu.init(log, localPC, lobby)

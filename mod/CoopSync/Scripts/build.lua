@@ -766,7 +766,11 @@ local function missingFor(fab)
     return short(res.ItemsRequired), short(res.MaterialsRequired)
 end
 
+-- The host's choice for the world: whether the other player's materials are used at all.
+local function shares() return require("options").get("buildshare", not props.isHost) == 1 end
+
 local function askForMaterials()
+    if not shares() then return end
     if now() - lastNeed < NEED_SECONDS then return end
     lastNeed = now()
     for path, f in pairs(fabs) do
@@ -802,7 +806,7 @@ end
 local playerInventory = M.playerInventory
 
 local function giveMaterials(key, partsText, rawText)
-    if (quietUntil[key] or 0) > now() then return end
+    if (quietUntil[key] or 0) > now() or not shares() then return end
     local function skip(why)
         M.skipLogged = M.skipLogged or {}
         if M.skipLogged[key] ~= why then

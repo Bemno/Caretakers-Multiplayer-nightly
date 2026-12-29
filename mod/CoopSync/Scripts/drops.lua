@@ -832,6 +832,20 @@ local function scrapOk(name)
     return false
 end
 
+M.isJunk = scrapOk
+
+-- Loose scrap the other game has nothing to stand for: a copy, under the id it is carried by.
+function M.sendCopy(actor, id, wireId)
+    local item = itemOf(actor)
+    if not item or not scrapOk(item:GetFName():ToString()) then return end
+    if id then props.sentDrops[id] = true end
+    local l, r = actor:K2_GetActorLocation(), actor:K2_GetActorRotation()
+    local _, hex, flags = pcall(stateOf, actor)
+    net.send("drop", wireId, pathOf(item), f1(l.X), f1(l.Y), f1(l.Z), f1(RotP(r)), f1(r.Yaw), f1(r.Roll), countOf(actor, item),
+        "", "", "", "", "", hex or "", flags or "", "")
+    log("skrot %s (%s) saknas hos den andra, kopia skickad", item:GetFName():ToString(), wireId)
+end
+
 local function pickUpInstead(ctx)
     local actor = ctx:get():GetOwner()
     if not (actor and actor:IsValid() and isDynamic(actor)) then return end

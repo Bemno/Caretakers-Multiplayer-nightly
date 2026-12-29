@@ -3,9 +3,7 @@ Steam, and servers found by broadcast.
 
 A host binds the game port and announces `TLCLAN|<world>|<name>|<version>|<port>`
 every ANNOUNCE_EVERY seconds; the first one to send `hello|` becomes its guest,
-and nothing from anyone else counts as game traffic. With the experimental
-4-player option the host takes up to 3 guests (max_guests) and tells any more
-`full|0`. Everyone listens on the
+and nothing from anyone else counts as game traffic. Everyone listens on the
 announce port (shared with SO_REUSEADDR, so two copies on one machine work) and
 reports servers to the mod as `steam|0|lanserver|<ip:port>|<world>|<name>|<version>`.
 """
@@ -30,9 +28,6 @@ class LanLink:
         self.game_port = game_port
         self.announce_to = announce_to
         self.sock = None
-        # 2 players: one guest (`peer`). EXPERIMENTAL 4 players: up to 3 guests in `peers`.
-        self.peers = {}
-        self.max_guests = 1
         self.peer = None
         self.peer_heard = 0.0
         self.hosting = None
@@ -62,8 +57,7 @@ class LanLink:
 
     def host(self, world, name, version):
         self._bind(self.game_port)
-        self.peers = {}
-        self._peer = None
+        self.peer = None
         self.hosting = (_clean(world), _clean(name), _clean(version))
         self.last_announce = 0.0
 
@@ -82,69 +76,22 @@ class LanLink:
 
     def leave(self):
         self.hosting = None
-        self.peers = {}
-        self._peer = None
+        self.peer = None
         if self.sock:
             self.sock.close()
             self.sock = None
 
-    # --- peers: one guest as before, up to 3 on the host with the experimental
-    # 4-player option. `peer` stays the first guest for older code and tests.
-
-    @property
-    def peer(self):
-        peers = getattr(self, "peers", None)
-        if peers:
-            return next(iter(peers))
-        return getattr(self, "_peer", None)
-
-    @peer.setter
-    def peer(self, value):
-        self._peer = value
-        self.peers = {} if value is None else {value: getattr(self, "peer_heard", 0.0)}
-
-    def _peer_table(self):
-        peers = getattr(self, "peers", None)
-        if peers is None:
-            peers = {}
-            single = getattr(self, "_peer", None)
-            if single is not None:
-                peers[single] = getattr(self, "peer_heard", 0.0)
-            self.peers = peers
-        return peers
-
-    def set_max_guests(self, n):
-        """How many guests the host takes at once: 1 (2 players, default) or up to 3 (experimental 4 players)."""
-        self.max_guests = max(1, int(n))
-
-    def guest_count(self):
-        return len(self._peer_table())
-
-    def send_to(self, peer, data, reliable=True):
-        if self.sock and peer:
-            try:
-                self.sock.sendto(data, peer)
-            except OSError:
-                pass
-
     def peer_id(self):
-        p = self.peer
-        return None if p is None else f"lan:{p[0]}:{p[1]}"
+        return None if self.peer is None else f"lan:{self.peer[0]}:{self.peer[1]}"
 
     def send(self, data, reliable=True):
-        if not self.sock:
-            return
-        for peer in list(self._peer_table()):
+        if self.sock and self.peer:
             try:
-                self.sock.sendto(data, peer)
+                self.sock.sendto(data, self.peer)
             except OSError:
                 pass
 
     def receive(self):
-        return [data for _, data in self.receive_from()]
-
-    def receive_from(self):
-        """(sender address, packet) pairs; receive() drops the sender."""
         out = []
         while self.sock:
             try:
@@ -154,26 +101,18 @@ class LanLink:
             except (ConnectionResetError, OSError):
                 continue
             now = time.monotonic()
-            peers = self._peer_table()
-            if addr in peers:
-                peers[addr] = now
+            if (self.hosting and pkt.startswith(b"hello|") and addr != self.peer
+                    and (self.peer is None or now - self.peer_heard > PEER_QUIET)):
+                self.peer = addr
+                self.events.append(f"steam|0|peer|lan:{addr[0]}:{addr[1]}")
+            if addr == self.peer:
                 self.peer_heard = now
-                out.append((addr, pkt))
+                out.append(pkt)
             elif self.hosting and pkt.startswith(b"hello|"):
-                limit = getattr(self, "max_guests", 1)
-                if len(peers) >= limit:
-                    for p in [p for p, t in peers.items() if now - t > PEER_QUIET]:
-                        del peers[p]
-                if len(peers) < limit:
-                    peers[addr] = now
-                    self.peer_heard = now
-                    self.events.append(f"steam|0|peer|lan:{addr[0]}:{addr[1]}")
-                    out.append((addr, pkt))
-                else:
-                    try:
-                        self.sock.sendto(b"full|0", addr)
-                    except OSError:
-                        pass
+                try:
+                    self.sock.sendto(b"full|0", addr)
+                except OSError:
+                    pass
         return out
 
     def receive_q(self):
