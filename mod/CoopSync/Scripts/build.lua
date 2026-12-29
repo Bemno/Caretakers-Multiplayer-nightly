@@ -785,9 +785,15 @@ local function askForMaterials()
                 local p = M.peerLocation and M.peerLocation()
                 return p and dist(p, fab:K2_GetActorLocation()) <= GIVE_RANGE
             end)
-            if fab and fab:IsValid() and okN and near then
+            -- A build under way (its timer is set) has taken its parts out of the inventory,
+            -- where they looked missing and were asked for again: with a flat battery it
+            -- waits like that. Finished, the timer is 0 again and ProcessedTime is not
+            -- (bench 2026-12-29).
+            if fab and fab:IsValid() and okN and near and (fab.VoyageFabricator.ProgressTimerMax or 0) == 0
+                and (fab.ProcessedTime or 0) == 0 then
                 local ok, parts, raw = pcall(missingFor, fab)
-                if ok and (#parts > 0 or #raw > 0) then
+                -- The raw list is what the parts are made of, also with every part in hand.
+                if ok and #parts > 0 then
                     lastAsk = now()
                     net.send("needmat", f.key, encodeItems(parts), encodeItems(raw))
                 elseif not ok and not M.needReported then

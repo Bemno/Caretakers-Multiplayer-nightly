@@ -1,13 +1,12 @@
 # Changelog
 
-## 0.3.00-n2 — 2026-12-29
+## 0.3.00-n3 — 2026-12-29
 
-Things you share through a box keep their charge, fuel, ammo and wear, and parts put in sockets work for both players. Both players need this version.
+Building with the other player's materials no longer costs double, and the anchors stay up while the other player sails. Both players need this version.
 
-- New: charge, fuel, ammo, wear and attachments follow an item through shared containers (AgentKush)
-- Fix: a petrol backpack or battery from the other player could be empty when you put it on, also when it was dropped on the ground (found by AgentKush)
-- New: parts put in or taken out of a socket, such as engine cylinders, count for both players
-- Fix: the host's creatures did not know whether the guest was alive while the guest was in a vehicle
+- Fix: when you built something with parts the other player had, they could pay for the same blueprint twice
+- The anchors stay up while the other player sails, also when your game does not count anyone as aboard (AgentKush)
+- Steam's Join game accepts a join text with words after the id, to prepare for a clearer text in the friends list (AgentKush)
 
 ## 0.2.99 — 2026-12-28
 

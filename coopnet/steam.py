@@ -9,6 +9,7 @@ from ctypes import c_bool, c_char_p, c_int, c_uint32, c_uint64, c_void_p
 
 APP_ID = "1783560"
 CODE_PREFIX = "TLC-"
+JOIN_ARG = "-coopJoin="
 
 CB_SESSION_REQUEST = 1251
 CB_PERSONA_CHANGE = 304
@@ -55,6 +56,15 @@ def decode_code(text):
     if len(raw) != 8:
         return None
     return int.from_bytes(raw, "big")
+
+
+def join_id(connect):
+    """The host in a join text, None when it is something else. Words after the id are for
+    the player to read in Steam's window (AgentKush, PR #31)."""
+    if not connect.startswith(JOIN_ARG):
+        return None
+    words = connect[len(JOIN_ARG):].split()
+    return words[0] if words else None
 
 
 class Identity(ctypes.Structure):
@@ -290,8 +300,9 @@ class SteamLink:
                             self.events.append(f"steam|0|name|{sid}|{name.replace('|', '/')}".encode("utf-8"))
                 elif msg.callback == CB_JOIN_REQUESTED:
                     connect = JoinRequested.from_address(msg.param).connect.decode("utf-8", "replace")
-                    if connect.startswith("-coopJoin="):
-                        self.events.append(f"steam|0|joinrequest|{connect.split('=', 1)[1].strip()}".encode())
+                    host = join_id(connect)
+                    if host:
+                        self.events.append(f"steam|0|joinrequest|{host}".encode())
             finally:
                 d.SteamAPI_ManualDispatch_FreeLastCallback(self.pipe)
 
