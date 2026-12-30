@@ -413,6 +413,68 @@ local function boatAbove(a)
     end
 end
 
+-- WeldPrimitive takes a machine's root alone. Its other solid parts stayed bodies of
+-- their own that touched the hull and shoved it: a refinery threw the boat 90 m up
+-- (AgentKush, PR #33). Each is joined to the piece it hangs on, over again until nothing
+-- more joins, since that piece can come later in the list; the rest is query only.
+function M.joinParts(a)
+    local lib = StaticFindObject("/Script/Voyage.Default__VoyageMiscBlueprintFunctionLibrary")
+    local rootAddr = a.RootComponent:GetAddress()
+    local open, inHull = {}, { [rootAddr] = true }
+    for _, e in ipairs(a:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.PrimitiveComponent")) or {}) do
+        pcall(function()
+            local okG, c = pcall(function() return e:get() end)
+            c = (okG and c) or e
+            local addr = c:GetAddress()
+            if addr == rootAddr then return end
+            if lib:IsPrimitiveWelded(c) then inHull[addr] = true
+            elseif c:GetCollisionEnabled() >= 2 then open[#open + 1] = c end
+        end)
+    end
+    local joined, more = 0, true
+    while more and #open > 0 do
+        more = false
+        local left = {}
+        for _, c in ipairs(open) do
+            local ok, on = pcall(function()
+                local p = c:GetAttachParent()
+                if not (c.BodyInstance.bAutoWeld and p and p:IsValid() and inHull[p:GetAddress()]) then return false end
+                lib:WeldPrimitive(p, c)
+                return lib:IsPrimitiveWelded(c)
+            end)
+            if ok and on == true then
+                inHull[c:GetAddress()] = true
+                joined, more = joined + 1, true
+            else left[#left + 1] = c end
+        end
+        open = left
+    end
+    for _, c in ipairs(open) do pcall(function() c:SetCollisionEnabled(1) end) end
+    return joined, #open
+end
+
+-- The item a module was built from. A mod can add pieces that are a stock class with an
+-- item of its own and nothing else: the NWG Extender Pack's 8 to 20 port extenders stood
+-- here as the game's 4 port one (AgentKush, PR #33). Set at once, such a mod looks at a
+-- new piece a moment after it was made.
+function M.setItem(a, itemPath)
+    if not itemPath or itemPath == "" then return end
+    local ok, err = pcall(function()
+        local c = a:GetComponentByClass(StaticFindObject("/Script/Voyage.VoyageModuleComponent"))
+        if not (c and c:IsValid()) then return end
+        local item = StaticFindObject(itemPath)
+        if not (item and item:IsValid()) then pcall(LoadAsset, itemPath) item = StaticFindObject(itemPath) end
+        if not (item and item:IsValid()) then log("bygge: föremålet %s finns inte i det här spelet (en modd som den andra har?)", itemPath) return end
+        -- A blueprint's field can hold a pattern as well.
+        if not item:IsA(StaticFindObject("/Script/Voyage.VoyageItem")) then return end
+        local has = c.ItemAsset
+        if has and has:IsValid() and has:GetAddress() == item:GetAddress() then return end
+        c.ItemAsset = item
+        log("bygge: %s är av föremålet %s", pathOf(a), itemPath)
+    end)
+    if not ok then log("bygge-fel (föremål): %s", tostring(err)) end
+end
+
 local function fastenOnBoat(a)
     local root = a.RootComponent
     local l = root:K2_GetComponentLocation()
@@ -425,6 +487,10 @@ local function fastenOnBoat(a)
             c = (okG and c) or e
             pcall(function() c:SetCollisionEnabled(1) end)
         end
+    else
+        local ok, joined, loose = pcall(M.joinParts, a)
+        if not ok then log("bygge-fel (delar): %s", tostring(joined))
+        elseif joined + loose > 0 then log("bygge: %d delar svetsade med, %d utan fysik", joined, loose) end
     end
     return true
 end
@@ -461,6 +527,7 @@ local function buildRemote(key, classPath, loc, rot, peerModuleId, itemPath, m)
     -- in (no power on land, 2026-11-16). The runtime spawn gives the id at once.
     local a = runtimeSpawn(classPath, loc, rot) or summon(classPath)
     if not a then log("bygge: modul %s kunde inte skapas", classPath) return end
+    M.setItem(a, itemPath)
     -- Summon puts it in front of the player, often inside the boat; with
     -- collision on it shoved the boat before it was moved.
     pcall(function() a:SetActorEnableCollision(false) end)

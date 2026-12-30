@@ -1,10 +1,12 @@
 # Changelog
 
-## 0.3.00-n4 — 2026-12-29
+## 0.3.00-n5 — 2026-12-30
 
-Your copy of a shared world is no longer lost when the host loads an older save. Both players need this version.
+The guest can take wrecks apart, and machines the other player builds behave better on the boat. Both players need this version.
 
-- Fix: when the host loaded an older save of a world, the guest's newer copy of it was written over. It is now kept under Other worlds, and the guest is told
+- Fix: the guest could not take apart wrecks of shot-down flying enemies (ArchAngel). The wreck now also goes away for the host
+- Fix: building parts from other mods, like the bigger extenders in the NWG Extender Pack, turned into the game's standard part for the other player (AgentKush)
+- Machines the other player builds on the boat are now fastened with all their solid parts, so they should not push the boat (AgentKush)
 
 ## 0.2.99 — 2026-12-28
 

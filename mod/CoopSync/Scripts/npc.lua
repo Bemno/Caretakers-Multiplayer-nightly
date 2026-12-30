@@ -852,7 +852,11 @@ local function followHealth(key, a, h)
             -- With life left the copy counted as alive and the dismantle tool left it (user,
             -- bench 2026-12-22, vraknoll.lua). Dying gives its mesh physics; the host's place is followed.
             pcall(function()
-                a:GetComponentByClass(StaticFindObject("/Script/Voyage.VoyageSurvivalComponent")):SetAttributeValue(HEALTH_ATTR, 0, true)
+                local sc = a:GetComponentByClass(StaticFindObject("/Script/Voyage.VoyageSurvivalComponent"))
+                sc:SetAttributeValue(HEALTH_ATTR, 0, true)
+                -- A copy made without life has none to lose and never dies: CanDismantle said no
+                -- to the guest's tools (report 20261229-204157-a629, bench vrakdod.lua).
+                if not sc:IsDead() then sc.bIsDead = true end
                 a.Mesh:SetSimulatePhysics(false)
             end)
             pcall(M.openCopy, a, true)
