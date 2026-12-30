@@ -1,12 +1,12 @@
 # Changelog
 
-## 0.3.00-n5 — 2026-12-30
+## 0.3.00-n6 — 2026-12-30
 
-The guest can take wrecks apart, and machines the other player builds behave better on the boat. Both players need this version.
+Mods with their own game files are no longer sent half, and your inventory is safer if the disk runs full. Both players need this version.
 
-- Fix: the guest could not take apart wrecks of shot-down flying enemies (ArchAngel). The wreck now also goes away for the host
-- Fix: building parts from other mods, like the bigger extenders in the NWG Extender Pack, turned into the game's standard part for the other player (AgentKush)
-- Machines the other player builds on the boat are now fastened with all their solid parts, so they should not push the boat (AgentKush)
+- Fix: a guest without a mod that has its own game files, like the NWG Extender Pack, got only half of it. The game now says which mod to install yourself, in the same version as the host (AgentKush)
+- Fix: the guest never saw the warning that one of the host's mods includes a DLL (AgentKush)
+- Fix: a full disk could empty the file with a player's inventory. The old file now stays until the new one is written whole (AgentKush)
 
 ## 0.2.99 — 2026-12-28
 

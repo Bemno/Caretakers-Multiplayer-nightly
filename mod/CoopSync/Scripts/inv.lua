@@ -4,6 +4,8 @@
 -- left alone: it follows the shared skills.
 local M = {}
 
+local writeWhole = require("wholefile")
+
 local INV_CLASS = "/Script/Voyage.VoyageBaseInventoryComponent"
 local VAULT = 2             -- EVoyageInventoryType::PlayerVault
 local SAVE_SECONDS = 20
@@ -18,25 +20,49 @@ local function pathOf(obj)
     return obj:GetFullName():match("%S+%s+(%S+)")
 end
 
+-- The files here are the only copies of a player's things: written whole, or what was
+-- there is kept (a full disk left them empty; AgentKush).
+local writeFailed = {}      -- path -> said, until a write goes through
+local function writeFile(path, text)
+    local done, why = writeWhole(path, text)
+    if not done and not writeFailed[path] then
+        log("inventarie-fel: %s gick inte att skriva, den gamla är kvar: %s", path, tostring(why))
+    end
+    writeFailed[path] = not done or nil
+    return done
+end
+
+-- The game died between the two last steps of a write (wholefile.lua): the .tmp is the
+-- good file. Once per path, before it is first read.
+local tmpTaken = {}
+local function whole(path)
+    if not tmpTaken[path] then
+        tmpTaken[path] = true
+        local f = io.open(path, "r")
+        if f then f:close() else os.rename(path .. ".tmp", path) end
+    end
+    return path
+end
+
 local function filePath()
     local key = lobby.guestKey()
-    return key and ("ue4ss/Mods/CoopSync/io/" .. ioName .. "/inv_" .. key .. ".txt")
+    return key and whole("ue4ss/Mods/CoopSync/io/" .. ioName .. "/inv_" .. key .. ".txt")
 end
 
 local function namePath()
     local key = lobby.guestNameKey()
-    return key and ("ue4ss/Mods/CoopSync/io/" .. ioName .. "/inv_" .. key .. ".txt")
+    return key and whole("ue4ss/Mods/CoopSync/io/" .. ioName .. "/inv_" .. key .. ".txt")
 end
 
 -- The host's own player, kept by the mod: after a death the game saves the
 -- world without the player (inventories, vault, battery, health all reset).
 local function hostFilePath()
     local world = lobby.home()
-    return world and ("ue4ss/Mods/CoopSync/io/" .. ioName .. "/spelare_" .. world .. ".txt")
+    return world and whole("ue4ss/Mods/CoopSync/io/" .. ioName .. "/spelare_" .. world .. ".txt")
 end
 
 -- Our own player in this world whichever of us hosts it: written as guest and as host.
-local function personFile(id) return "ue4ss/Mods/CoopSync/io/" .. ioName .. "/person_" .. id .. ".txt" end
+local function personFile(id) return whole("ue4ss/Mods/CoopSync/io/" .. ioName .. "/person_" .. id .. ".txt") end
 local function personPath()
     local id = lobby.worldId()
     return id and personFile(id)
@@ -47,8 +73,7 @@ local function copyFile(from, to, firstLine)
     local data = src and src:read("*a")
     if src then src:close() end
     if not data or data == "" then return end
-    local dst = io.open(to, "w")
-    if dst then dst:write(firstLine or "", data) dst:close() end
+    writeFile(to, (firstLine or "") .. data)
 end
 
 local function exists(path)
@@ -179,12 +204,12 @@ local function backupOnce(path)
     local data = src:read("a")
     src:close()
     if not data or data == "" then return end
+    -- The new one first: on a full disk the oldest went for nothing.
+    local new = path .. ".newbak"
+    if not writeFile(new, data) then return end
     os.remove(path .. ".bak" .. BACKUPS_KEPT)
     for i = BACKUPS_KEPT - 1, 1, -1 do os.rename(path .. ".bak" .. i, path .. ".bak" .. (i + 1)) end
-    local dst = io.open(path .. ".bak1", "w")
-    if not dst then log("inventarie: ingen säkerhetskopia av %s", path) return end
-    dst:write(data)
-    dst:close()
+    os.rename(new, path .. ".bak1")
     log("inventarie: %s sparad som den var i .bak1", path)
 end
 
@@ -201,10 +226,8 @@ local function save(path, extra)
     lastPrint, lastFull, lastPath = okF and fp or nil, os.time(), path
     if type(extra) == "function" then extra = extra() end
     if extra then table.insert(lines, 1, extra) end
-    local f = io.open(path, "w")
-    if not f then return end
-    f:write(table.concat(lines, "\n"), "\n")
-    f:close()
+    -- Not written: tried again at the next save, also when nothing has changed.
+    if not writeFile(path, table.concat(lines, "\n") .. "\n") then lastPrint = nil end
 end
 
 local function bodyLine(p)
@@ -529,10 +552,7 @@ local function hostTick(now, p)
         if n == 0 and not exists(personPath()) then path = savedPerson() or path end
         if n == 0 and hasLines(path) then
             log("spelare: världen laddades utan spelare, lägger tillbaka från %s", path)
-            local src = io.open(path, "r")
-            local bak = src and io.open(path .. ".bak", "w")
-            if bak then bak:write(src:read("*a")) bak:close() end
-            if src then src:close() end
+            copyFile(path, path .. ".bak")
             local ok, err = pcall(restore, path, false)
             if not ok then
                 hostBroken = true
@@ -582,7 +602,7 @@ function M.tick(now)
         -- its own host file for that world (user 2026-12-05, swapping host).
         local origin = lobby.ownOrigin()
         if origin and not person and not hasLines(path) then
-            local own = "ue4ss/Mods/CoopSync/io/" .. ioName .. "/spelare_" .. origin .. ".txt"
+            local own = whole("ue4ss/Mods/CoopSync/io/" .. ioName .. "/spelare_" .. origin .. ".txt")
             if hasLines(own) then
                 log("inventarie: förra värdens egna saker från %s", own)
                 path = own
