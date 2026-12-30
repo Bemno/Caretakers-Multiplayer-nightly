@@ -1177,7 +1177,7 @@ end
 -- is stuck, flush will never finish" (a drop of unloaded loot). There only
 -- the timing-critical kinds are handled; the rest wait for the tick, which
 -- UE4SS runs at the top of the engine tick.
-local FRAME_KINDS = { pos = true, prop = true, boat = true, bctl = true, npc = true, bear = true, doorpos = true, veh = true, dron = true, ping = true, pong = true }
+local FRAME_KINDS = { pos = true, prop = true, boat = true, bctl = true, npc = true, bear = true, doorpos = true, veh = true, vrest = true, dron = true, ping = true, pong = true }
 local backlog = {}
 local NET_BUDGET = 6
 

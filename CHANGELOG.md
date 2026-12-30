@@ -1,12 +1,13 @@
 # Changelog
 
-## 0.3.00-n6 — 2026-12-30
+## 0.3.00-n7 — 2026-12-30
 
-Mods with their own game files are no longer sent half, and your inventory is safer if the disk runs full. Both players need this version.
+The boat should no longer take off on its own, and a gyrocopter parked on deck stays where you left it. Both players need this version.
 
-- Fix: a guest without a mod that has its own game files, like the NWG Extender Pack, got only half of it. The game now says which mod to install yourself, in the same version as the host (AgentKush)
-- Fix: the guest never saw the warning that one of the host's mods includes a DLL (AgentKush)
-- Fix: a full disk could empty the file with a player's inventory. The old file now stays until the new one is written whole (AgentKush)
+- Flying boat: something solid stuck to the hull could push the boat into the air the moment the other player's game took over. The mod now finds such things and stops them from pushing. If your boat still rises, please send a report from the game.
+- A gyrocopter or other vehicle parked on the boat stays in its place on deck for both players when the boat sails, whoever drives (found by meigrafd)
+- The host's game no longer lowers the fuel and engine power of a vehicle the guest is driving, which could stop the gyrocopter's engine at takeoff (found by meigrafd)
+- A cable end you just moved no longer jumps back to its old socket when the other player changes the cable's length at the same time (found by meigrafd)
 
 ## 0.2.99 — 2026-12-28
 

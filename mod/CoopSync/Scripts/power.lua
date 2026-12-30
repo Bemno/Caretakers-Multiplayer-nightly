@@ -444,7 +444,13 @@ function M.rest.look(key, c, a, b)
     log("kabel %s: lösa änden ligger still, skickas", key)
 end
 
-local function sendCable(key, c, a, b)
+-- same: the plugs are as last sent, only the length or the loose end changed. Such a line
+-- names the plugs too, and one sent as the other player moved an end put it back in its
+-- old socket (found by meigrafd): see M.staleEnds.
+M.movedEnd = {}             -- cable key -> when this game sent its ends moved
+M.STALE_SECONDS = 5
+local function sendCable(key, c, a, b, same)
+    if not same then M.movedEnd[key] = now() end
     local weapon = weaponSocket(a) or weaponSocket(b)
     if weaponSocket(a) then a = "-" end
     if weaponSocket(b) then b = "-" end
@@ -458,7 +464,7 @@ local function sendCable(key, c, a, b)
     if back then held = "2" end
     heldSent[key] = held
     local okC, consumed = pcall(function() return c.ItemsConsumed end)
-    net.send("cable", key, pathOf(c:GetClass()), a, b, maxLen, len, held, x, y, z, okC and tostring(consumed) or "")
+    net.send("cable", key, pathOf(c:GetClass()), a, b, maxLen, len, held, x, y, z, okC and tostring(consumed) or "", same and "s" or "")
 end
 
 -- A copy of a mooring line in the game that only follows the boat pulled
@@ -1040,7 +1046,7 @@ local function pollCables()
                         log("kabel %s (%s): %s -> %s", key, className(c), tostring(prev), st)
                         if not isCopy then claimBoatForMooring(c, key) end
                     end
-                    sendCable(key, c, a, b)
+                    sendCable(key, c, a, b, not plugsChanged)
                     if plugsChanged and not c.bMooringCable then M.rest.due[key] = { untilT = now() + M.rest.SECONDS } end
                 elseif not first and not isCopy and heldSent[key] and heldSent[key] ~= "2" and (a == "-") ~= (b == "-")
                     and (applyingCable[key] or 0) <= now() then
@@ -1048,7 +1054,7 @@ local function pollCables()
                     local okH, held = pcall(looseEnd, c, a, b)
                     if okH and held ~= heldSent[key] then
                         log("kabel %s: lösa änden %s", key, held == "1" and "upplockad" or "släppt")
-                        sendCable(key, c, a, b)
+                        sendCable(key, c, a, b, true)
                         if held == "0" and not c.bMooringCable then M.rest.due[key] = { untilT = now() + M.rest.SECONDS } end
                     end
                 end
@@ -1480,14 +1486,19 @@ local function receiveCharges(msg)
             local m = a and a:GetComponentByClass(cls)
             if not (m and m:IsValid()) then chargeMiss[key] = now() return end
             chargeMiss[key] = nil
+            local vehicle, iDrive = require("vehicles").isVehicle(a)
             for ts, v in list:gmatch("(%d+):([%d%.%-]+)") do
                 local t, host = tonumber(ts), tonumber(v)
-                if not CUSTOM_TYPES[t] and not M.HAND.justTold(key .. "|" .. t) then
+                -- A vehicle's engine energy is made in the game of the one who drives it. The
+                -- host's copy stands still, and its lower amount stopped the gyro's engine as the
+                -- guest took off (meigrafd's fork 0.3.37, his report 20261220-214115).
+                if not CUSTOM_TYPES[t] and not (vehicle and t == M.ENGINE_ENERGY) and not M.HAND.justTold(key .. "|" .. t) then
                     local k = key .. "|" .. t
                     m = M.holderOf(a, t)
                     local mine, was = m:GetTotalResourcesAmountForType(t), agreed[k]
                     local tol = math.max(1, host * 0.02)
-                    if (t ~= 0 or feedsMe(key)) and t ~= M.ENGINE_ENERGY and was and math.abs(mine - was) > math.abs(host - was) + tol then
+                    if (t ~= 0 or feedsMe(key)) and t ~= M.ENGINE_ENERGY and was and (math.abs(mine - was) > math.abs(host - was) + tol
+                        or iDrive and mine > host + tol) then
                         agreed[k] = mine
                         back[#back + 1] = string.format("%s=%d:%.1f", key, t, mine)
                         log("nivå %s typ %d ändrad här: %.1f -> %.1f (värden %.1f), skickas", key, t, was, mine, host)
@@ -2255,8 +2266,21 @@ local limited = {}
 local missingSince = {}      -- key -> when a cable message first named a socket not here yet
 local MISSING_WAIT = 6
 
+function M.staleEnds(msg)
+    local key = msg[3]
+    if msg[14] ~= "s" or now() - (M.movedEnd[key] or -100) > M.STALE_SECONDS then return false end
+    local c = resolve(key)
+    if not c then return false end
+    local a, b = plugsOf(c)
+    return a ~= bodyEnd(msg[5]) or b ~= bodyEnd(msg[6])
+end
+
 local function handleCable(msg)
     local key, class = msg[3], msg[4]
+    if M.staleEnds(msg) then
+        log("kabel %s: äldre längdrad från den andra, änden flyttades nyss här", key)
+        return
+    end
     M.jump.kept[key] = nil
     limited[key] = nil
     local sockA, sockB = bodyEnd(msg[5]), bodyEnd(msg[6])

@@ -4,7 +4,7 @@
 -- the received state, so the boat moves smoothly between updates and anyone
 -- standing on it is carried along. Pitch, roll and height stay with the local
 -- buoyancy. Large errors are teleported.
-local M = {}
+local M = { hullguard = require("hullguard") }
 local UEHelpers = require("UEHelpers")
 
 local BOAT_CLASS = "/Script/Voyage.VoyageBoatPawn"
@@ -2273,6 +2273,7 @@ end
 
 function M.init(netModule, logFn, localPCFn, nowFn, host)
     net, log, localPC, now, isHost = netModule, logFn, localPCFn, nowFn, host
+    M.hullguard.init(log, now)
     startLoop()
 end
 
@@ -2411,6 +2412,11 @@ function M.tick()
     if myKey and not boats[myKey] then boats[myKey] = myBoat end
     for key, actor in pairs(boats) do
         if actor:IsValid() then
+            if key:sub(1, 2) == "id" then
+                local follows = M.peerControls(key)
+                local okH, errH = pcall(M.hullguard.tick, key, actor, not follows and body(actor) or nil, follows)
+                if not okH and not M.hullguard.told then M.hullguard.told = true log("skrovvakt: %s", tostring(errH)) end
+            end
             if key:sub(1, 2) == "id" then pcall(M.dropWhenLeft, key, actor, key ~= myKey and remote[key] ~= nil and M.peerControls(key)) end
             if key == myKey then
                 if peerAuthority[key] ~= false then
@@ -2602,6 +2608,7 @@ end
 -- world were kept after a reload, and the host's boat tick took 140 ms
 -- from then on (2026-11-21).
 function M.reset()
+    M.hullguard.reset()
     M.restarted, FC.rtInWorld = nil, nil
     M.resetCreep()
     M.resetLevel()

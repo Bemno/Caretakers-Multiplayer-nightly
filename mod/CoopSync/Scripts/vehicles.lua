@@ -4,7 +4,8 @@
 -- their game and the position is sent (veh) every frame while driving and
 -- until it comes to rest. The other game turns its copy's physics off and
 -- places it where the owner's is, 0.1 s late and eased. A vehicle nobody has
--- driven is left to each game.
+-- driven is left to each game. Parked on a boat it is handed over in the boat's
+-- frame (vrest) once it stands still there, and each game's own boat carries it.
 local M = {}
 
 local native = require("native")
@@ -18,6 +19,8 @@ local SEND_EVERY = 0.05
 local REST_SPEED = 5        -- cm/s
 local REST_SECONDS = 2
 local DELAY = 0.1
+local PARK_NEAR = 5         -- cm in the boat's frame: standing still there
+local KML_PATH = "/Script/Engine.Default__KismetMathLibrary"
 
 local net, log, localPC, now, boat
 local vehicles = {}         -- key -> path
@@ -29,6 +32,7 @@ local lastScan = -100
 local driving               -- key of the vehicle this player drives
 local peerDrives = {}       -- key -> time of the last veh saying the other player drives it
 local taken = {}            -- key -> path of the copy marked taken while the other player sits in it
+local parked = {}           -- key -> { b = boat key, l = place in its frame, at, sent }
 local riding = {}           -- key -> boat key: standing on a followed boat, fastened to it
 
 local function pathOf(obj)
@@ -46,7 +50,7 @@ end
 -- One just built gets its wire name a moment after it is first seen.
 local function rename(old, new)
     log("fordon: %s heter nu %s", old, new)
-    for _, t in ipairs({ owner, sent, remote, physicsOff, peerDrives, taken, riding }) do
+    for _, t in ipairs({ owner, sent, remote, physicsOff, peerDrives, taken, riding, parked }) do
         if t[new] == nil then t[new] = t[old] end
         t[old] = nil
     end
@@ -112,7 +116,12 @@ local function boatKeyOf(b)
     return id and ("id" .. tostring(id))
 end
 
+-- The boat is a vehicle pawn too: whoever steers it sends veh lines for it (the other
+-- player's figure sits by them), but boat.lua alone places it.
+local function isBoat(key) return boat.find("id" .. key:sub(2)) ~= nil end
+
 local function ride(key, a)
+    if isBoat(key) then return end
     local root = a.RootComponent
     if not (root and root:IsValid()) then return end
     local rk = riding[key]
@@ -148,11 +157,65 @@ local function ride(key, a)
     end
 end
 
+-- power.lua: a vehicle other than a boat, and whether this player sits in it.
+function M.isVehicle(a)
+    local vc, bc = StaticFindObject(VEHICLE_CLASS), StaticFindObject(BOAT_CLASS)
+    if not (vc and vc:IsValid() and a:IsA(vc)) or (bc and bc:IsValid() and a:IsA(bc)) then return false, false end
+    local pawn = localPC().Pawn
+    return true, pawn and pawn:IsValid() and pawn:GetAddress() == a:GetAddress() or false
+end
+
 -- props.lua: only the game that drove a vehicle sends its removal. One left behind by
 -- a following boat was destroyed by the game and taken from the other player too.
 function M.ownsActor(a)
     local key = keyOf(a)
     return key ~= nil and owner[key] == "me"
+end
+
+-- Its place in the frame of the boat it stands on, nil when it stands on none.
+local function onBoat(a)
+    local b = require("props").boatAt(a:K2_GetActorLocation())
+    local bk = b and b:IsValid() and boatKeyOf(b)
+    if not bk then return end
+    local kml, tf = StaticFindObject(KML_PATH), b:GetTransform()
+    return bk, kml:InverseTransformLocation(tf, a:K2_GetActorLocation()), kml:InverseTransformRotation(tf, a:K2_GetActorRotation())
+end
+
+-- At rest on a boat: measured in the world it either never rested (the boat rocks) or,
+-- on a boat lying still, stopped sending while the other game's copy hung on the last
+-- world place and was left behind when the boat sailed (bench 2026-12-30: 14 m after 12 s;
+-- meigrafd's reports 20261220-210942 and -211117).
+local function restOnBoat(key, a)
+    if key == driving or isBoat(key) then return false end
+    local bk, l, r = onBoat(a)
+    local p, t = parked[key], now()
+    if not bk then parked[key] = nil return false end
+    if not p or p.b ~= bk or (l.X - p.l.X) ^ 2 + (l.Y - p.l.Y) ^ 2 + (l.Z - p.l.Z) ^ 2 > PARK_NEAR ^ 2 then
+        parked[key] = { b = bk, l = { X = l.X, Y = l.Y, Z = l.Z }, at = t }
+        return false
+    end
+    if p.sent then return true end
+    if t - p.at < REST_SECONDS then return false end
+    p.sent = true
+    net.send("vrest", key, bk, f1(l.X), f1(l.Y), f1(l.Z), f1(RotP(r)), f1(r.Yaw), f1(r.Roll))
+    log("fordon %s: står still på båten %s, platsen där skickad", key, bk)
+    return true
+end
+
+local function applyRest(msg)
+    local key, bk = msg[3], msg[4]
+    if key == driving or owner[key] == "me" then return end
+    local a, b = actorOf(key), boat.find(bk)
+    local x, y, z = tonumber(msg[5]), tonumber(msg[6]), tonumber(msg[7])
+    if not (a and b and x and y and z) then return end
+    local kml, tf = StaticFindObject(KML_PATH), b:GetTransform()
+    local l = kml:TransformLocation(tf, { X = x, Y = y, Z = z })
+    local r = kml:TransformRotation(tf, Rot(tonumber(msg[8]) or 0, tonumber(msg[9]) or 0, tonumber(msg[10]) or 0))
+    boat.moveActor(a, { X = l.X, Y = l.Y, Z = l.Z }, Rot(RotP(r), r.Yaw, r.Roll))
+    remote[key], owner[key], peerDrives[key] = nil, nil, nil
+    -- ride() fastens it where this game's boat only follows, and gives physics back later.
+    if boat.peerControls(bk) then physicsOff[key] = nil else setPhysics(key, a, true) end
+    log("fordon %s: parkerat på båten %s av den andra", key, bk)
 end
 
 local function send(key, a)
@@ -253,7 +316,7 @@ function M.init(netModule, logFn, localPCFn, nowFn, boatModule)
 end
 
 function M.reset()
-    riding = {}
+    riding, parked = {}, {}
     vehicles, owner, sent, remote, physicsOff, lastScan, driving, peerDrives, taken = {}, {}, {}, {}, {}, -100, nil, {}, {}
     durSeen, durSet, durAt = {}, {}, -100
 end
@@ -296,7 +359,10 @@ function M.tick()
             local a = actorOf(key)
             if a then
                 local s = sent[key]
-                if key == driving or not s or s.still < REST_SECONDS then pcall(send, key, a) end
+                if key == driving then parked[key] = nil end
+                local okP, rests = pcall(restOnBoat, key, a)
+                if not okP and not rideErr then rideErr = true log("fordon på båten: %s", tostring(rests)) end
+                if key == driving or not s or (s.still < REST_SECONDS and rests ~= true) then pcall(send, key, a) end
             end
         end
     end
@@ -308,8 +374,14 @@ function M.handle(msg)
         if not ok then log("fordon-skick: %s", tostring(err)) end
         return true
     end
+    if msg[1] == "vrest" then
+        local ok, err = pcall(applyRest, msg)
+        if not ok then log("fordon på båten: %s", tostring(err)) end
+        return true
+    end
     if msg[1] ~= "veh" then return false end
     local key = msg[3]
+    if isBoat(key) then peerDrives[key] = msg[10] == "1" and now() or nil return true end
     if key == driving then return true end      -- the driver keeps it
     local l = { X = tonumber(msg[4]), Y = tonumber(msg[5]), Z = tonumber(msg[6]) }
     local r = Rot(tonumber(msg[7]) or 0, tonumber(msg[8]) or 0, tonumber(msg[9]) or 0)
