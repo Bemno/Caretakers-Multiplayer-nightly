@@ -1642,5 +1642,11 @@ LoopInGameThreadWithDelay(50, function()
     end
 end)
 
-if not cmdRole then lobby.startCoopnet() end
+if not cmdRole then
+    lobby.startCoopnet()
+elseif arg(cmdline, "coopNet") == "dll" then
+    -- The bench: otherwise it runs coopnet.py itself beside the game.
+    log("coopnet körs i spelet: %s", tostring(net.startInGame(string.format('--udp --dir "ue4ss/Mods/CoopSync/io/%s" --listen %s --peer %s',
+        ioName, arg(cmdline, "coopListen"), arg(cmdline, "coopPeer")))))
+end
 lobby.fromCommandLine(cmdRole, slot, join, hostWorld)

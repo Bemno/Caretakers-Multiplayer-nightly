@@ -322,6 +322,7 @@ class Bridge:
         os.makedirs(savedir, exist_ok=True)
         self.saves = saves.Saves(savedir)
         self.guarding = False
+        self.unsettled = self.saves.left_over()    # a file was held when a session was cleared
         self.last_guard = 0.0
         self.outgoing = []
         self.copies = copies.Copies(self)
@@ -560,15 +561,24 @@ class Bridge:
                     print(f"coopnet: vakten kunde inte slås på: {e}", flush=True)
                     return [f"save|0|guardfail|{'disk' if disk_full(e) else 'other'}|{str(e).replace('|', '/')}"]
             else:
-                self.saves.guard_check()
-                self.saves.guard_off()
+                try:
+                    self.saves.guard_end()
+                except OSError as e:
+                    # Held by an antivirus or the game: check_guard goes on with it.
+                    self.unsettled = True
+                    print(f"coopnet: vakten är inte klar: {e}", flush=True)
             return [f"save|0|guard|{args[1]}"]
         return [f"save|0|error|okänt kommando {cmd}"]
 
     def check_guard(self, now, lua_lines):
-        if not self.guarding or now - self.last_guard < GUARD_EVERY:
+        if now - self.last_guard < GUARD_EVERY:
             return
         self.last_guard = now
+        if not self.guarding:
+            if self.unsettled:
+                self.saves.recover_leftover()
+                self.unsettled = self.saves.left_over()
+            return
         try:
             touched = self.saves.guard_check()
         except OSError as e:

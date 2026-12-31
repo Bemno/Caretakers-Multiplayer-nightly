@@ -54,6 +54,7 @@ class Paths:
         reports = os.path.join(self.mod_dir, "reports", self.io_name)
         self.last_dir = os.path.join(reports, "last")
         self.run_dirs = [self.last_dir] + [os.path.join(reports, f"last{i}") for i in range(2, KEEP_RUNS + 1)]
+        self.live_dir = os.path.join(reports, "live")    # kept by main.dll when it does coopnet's work
         self.now_dir = os.path.join(reports, "now")
         self.send_dir = os.path.join(reports, "send")
 
@@ -90,6 +91,16 @@ def _newest(paths, since):
     return max(fresh, key=os.path.getmtime) if fresh else None
 
 
+def _copy_crash(paths, dest, since):
+    crash = _newest(glob.glob(os.path.join(paths.crashes, "UECC-*")), since) if os.path.isdir(paths.crashes) else None
+    if crash:
+        shutil.copytree(crash, os.path.join(dest, "crash"), dirs_exist_ok=True)
+    dump = _newest(glob.glob(os.path.join(paths.ue4ss_dir, "crash_*.dmp")), since)
+    if dump:
+        shutil.copy2(dump, dest)
+    return crash, dump
+
+
 def snapshot(paths, dest, since, exit_code=None, names=()):
     shutil.rmtree(dest, ignore_errors=True)
     os.makedirs(dest, exist_ok=True)
@@ -98,12 +109,7 @@ def snapshot(paths, dest, since, exit_code=None, names=()):
             shutil.copy2(src, dest)
         except OSError:
             pass
-    crash = _newest(glob.glob(os.path.join(paths.crashes, "UECC-*")), since) if os.path.isdir(paths.crashes) else None
-    if crash:
-        shutil.copytree(crash, os.path.join(dest, "crash"), dirs_exist_ok=True)
-    dump = _newest(glob.glob(os.path.join(paths.ue4ss_dir, "crash_*.dmp")), since)
-    if dump:
-        shutil.copy2(dump, dest)
+    crash, dump = _copy_crash(paths, dest, since)
     exit_crash = bool(dump) and not crash and exit_code == 0 and closed_before(paths.ue4ss_log, dump)
     # Quit to desktop and the console closed on the way out: reported as a crash by a
     # player who had just saved (report 20261224-172400-d836).
@@ -188,9 +194,49 @@ def ran_without_coopnet(paths, saved_at):
         return False
 
 
+def recover_ingame(paths, session):
+    """The last run was main.dll's (net_report.hpp), which leaves it to the next start: the
+    end of its UE4SS.log says whether it crashed."""
+    log = os.path.join(paths.live_dir, "UE4SS.log")
+    when = max([os.path.getmtime(p) for p in (paths.coopsync_prev, paths.coopnet_prev, log) if os.path.exists(p)], default=0)
+    if (_run_info(paths.last_dir) or {}).get("time", 0) > when:
+        shutil.rmtree(paths.live_dir, ignore_errors=True)
+        return None
+    keep_older(paths)
+    os.makedirs(paths.last_dir, exist_ok=True)
+    for src, name in ((log, "UE4SS.log"), (paths.coopsync_prev, os.path.basename(paths.coopsync_log)), (paths.coopnet_prev, "coopnet.log")):
+        try:
+            shutil.copy2(src, os.path.join(paths.last_dir, name))
+        except OSError:
+            pass
+    since = session["since"]
+    crash, dump = _copy_crash(paths, paths.last_dir, since)
+    normal = closed_normally(log)
+    exit_crash = bool(dump) and not crash and closed_before(log, dump)
+    info = {"time": when, "since": since, "exit_code": None, "crashed": not normal or crashed(None, crash, dump, exit_crash),
+            "exit_crash": exit_crash, "crash_dir": os.path.basename(crash) if crash else None, "sent": False,
+            "names": session.get("names", [])}
+    with open(os.path.join(paths.last_dir, "info.json"), "w", encoding="utf-8") as f:
+        json.dump(info, f)
+    shutil.rmtree(paths.live_dir, ignore_errors=True)
+    return info
+
+
 def recover_unsaved(paths):
     """The last run ended without a snapshot (power cut, coopnet killed): its
     logs, moved aside at this start, become last. UE4SS.log is gone by then."""
+    try:
+        with open(os.path.join(paths.live_dir, "session.json"), encoding="utf-8") as f:
+            session = json.load(f)
+        # main.lua moves its log aside at each start: an older one there means that this
+        # is still the run main.dll began, and coopnet.exe has taken over in it.
+        if not os.path.exists(paths.coopsync_prev) or os.path.getmtime(paths.coopsync_prev) < session["since"]:
+            return None
+        ingame = recover_ingame(paths, session)
+        if ingame:
+            return ingame
+    except (OSError, ValueError, KeyError):
+        pass
     prev = [p for p in (paths.coopsync_prev, paths.coopnet_prev) if os.path.exists(p)]
     if not prev:
         return None

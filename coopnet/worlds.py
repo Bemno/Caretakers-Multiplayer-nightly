@@ -76,7 +76,7 @@ class Worlds:
         d = self._load()
         others = {n.lower() for n in d["others"]}
         out = []
-        for name, t in self.saves.worlds():
+        for name, t in self.saves.all_worlds():
             key = self._key(d["worlds"], origin(name))
             w = d["worlds"][key] if key else {"id": ""}
             out.append((name, t, w["id"], "guest" if name.lower() in others else "host", w.get("from", [])))

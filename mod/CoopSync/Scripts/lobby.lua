@@ -464,6 +464,8 @@ local STEAM_DLL = [[..\..\..\Engine\Binaries\ThirdParty\Steamworks\Steamv164\Win
 -- used to count as a dead coopnet, and a guest got 18 of them (report 20261223-125106-5ca6).
 local lastBeat
 local function coopnetAlive(within)
+    local quiet = net.inGameQuiet()
+    if quiet ~= false then return quiet ~= nil and quiet < (within or 10) end
     local f = io.open(ioDir .. "coopnet.alive", "r")
     if f then
         lastBeat = tonumber(f:read("*l") or "") or lastBeat
@@ -477,12 +479,16 @@ end
 local watchFrom             -- set once a normal start asked for coopnet
 function M.startCoopnet()
     watchFrom = os.time() + 20
+    local args = string.format('--dir "%s" --dll "%s"', ioDir:sub(1, -2), STEAM_DLL)
+    local inGame, why = net.startInGame(args)
+    if inGame then log("coopnet körs i spelet") return end
+    if why then log("coopnet körs inte i spelet (%s), coopnet.exe används", why) end
     if coopnetAlive() then log("coopnet körs redan") return end
     local f = io.open(COOPNET, "rb")
     if not f then log("coopnet.exe saknas") status("no_coopnet") return end
     f:close()
     if M.status == T("no_coopnet") then M.status, statusSticky = "", false end
-    local args = string.format('--watchgame --dir "%s" --dll "%s"', ioDir:sub(1, -2), STEAM_DLL)
+    args = "--watchgame " .. args
     if type(CoopNativeStartCoopnet) == "function" then
         local okN, started = pcall(CoopNativeStartCoopnet, args)
         if okN and started then log("startar coopnet: ok (utan fönster)") return end
@@ -934,6 +940,7 @@ end
 -- said "no answer from coopnet" (NosYaMx, Linux, 0.2.78). Started again once its
 -- heartbeat is gone.
 local function watchCoopnet()
+    if watchFrom and net.inGameQuiet() == nil then return M.startCoopnet() end
     -- 30 s, not 10: a long pack or transfer may hold up its heartbeat, and two coopnets would fight.
     if not watchFrom or os.time() < watchFrom or coopnetAlive(30) then return end
     log("coopnet svarar inte (ingen puls), startas igen")

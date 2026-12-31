@@ -15,6 +15,8 @@ UE4SS_DIR = ROOT / "installer" / "ue4ss"
 SCRIPTS = ROOT / "mod" / "CoopSync" / "Scripts"
 COOPNET = ROOT / "mod" / "CoopSync" / "coopnet"
 DLLS = ROOT / "mod" / "CoopSync" / "dlls"
+# What main.dll is built with; caretakerz.iss has the same two.
+LICENSES = {"LICENSE-nlohmann-json.txt": ROOT / "native/vendor/nlohmann/LICENSE.MIT", "LICENSE-zlib.txt": ROOT / "native/vendor/zlib/LICENSE"}
 MOD = "Voyage/Binaries/Win64/ue4ss/Mods/CoopSync"
 ISCC = [
     r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
@@ -57,9 +59,11 @@ def build_coopnet(version):
                     str(ROOT / "coopnet" / "coopnet.py")], check=True)
     shutil.rmtree(COOPNET, ignore_errors=True)
     shutil.copytree(work / "coopnet.dist", COOPNET)
+    (COOPNET.parent / "webhook.txt").unlink(missing_ok=True)    # an old one would go along
     # CI passes the bug report webhook as a secret; it is never in the repo.
     if os.environ.get("REPORT_WEBHOOK"):
-        (COOPNET / "webhook.txt").write_text(os.environ["REPORT_WEBHOOK"].strip(), encoding="utf-8")
+        for folder in (COOPNET, COOPNET.parent):   # coopnet.exe reads the first, main.dll the second
+            (folder / "webhook.txt").write_text(os.environ["REPORT_WEBHOOK"].strip(), encoding="utf-8")
 
 
 def build_native(version):
@@ -83,6 +87,10 @@ def write_mod(z):
         if p.is_file():
             z.write(p, f"{MOD}/coopnet/{p.relative_to(COOPNET).as_posix()}")
     z.write(DLLS / "main.dll", f"{MOD}/dlls/main.dll")
+    for name, path in LICENSES.items():
+        z.write(path, f"{MOD}/dlls/{name}")
+    if (COOPNET.parent / "webhook.txt").exists():
+        z.write(COOPNET.parent / "webhook.txt", f"{MOD}/webhook.txt")
     z.write(ROOT / "installer" / "enabled.txt", f"{MOD}/enabled.txt")
 
 

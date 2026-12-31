@@ -29,7 +29,9 @@
 //                          objects, a float that falls with an actor
 //   CoopNativeTubeRead / TubeDraw -> tube.hpp: the laying preview of a
 //                          mounted cable, read in one game, drawn in another
-// It starts no thread; the dump only reads; objects.hpp calls the game only
+//   CoopNativeNet...     -> net_thread.hpp: coopnet's work in the game itself, on a
+//                          thread that never touches Lua or the game's objects
+// The dump only reads; objects.hpp calls the game only
 // inside a Lua call, on Lua's thread. Nothing here may throw:
 // UE4SS turns an exception into a Lua error.
 #include <cstdlib>
@@ -45,6 +47,7 @@
 #include "fields.hpp"
 #include "gate.hpp"
 #include "live.hpp"
+#include "net_thread.hpp"
 #include "objects.hpp"
 #include "persist.hpp"
 #include "proptext.hpp"
@@ -241,6 +244,42 @@ namespace
         return 1;
     }
 
+    int net_chosen(const Lua& lua)
+    {
+        lua.set_bool(coopsync::net::chosen());
+        return 1;
+    }
+
+    int net_start(const Lua& lua)
+    {
+        lua.set_bool(lua.is_string() && coopsync::net::start(std::string(lua.get_string())));
+        return 1;
+    }
+
+    int net_send(const Lua& lua)
+    {
+        const bool sent = coopsync::net::g_engine && lua.is_string();
+        if (sent) coopsync::net::g_engine->send(lua.get_string());
+        lua.set_bool(sent);
+        return 1;
+    }
+
+    int net_recv(const Lua& lua)
+    {
+        const auto text = coopsync::net::g_engine ? coopsync::net::g_engine->receive() : std::string{};
+        if (text.empty()) lua.set_nil();
+        else lua.set_string(text.data(), text.size());
+        return 1;
+    }
+
+    int net_alive(const Lua& lua)
+    {
+        const auto quiet = coopsync::net::g_engine ? coopsync::net::g_engine->quiet() : std::nullopt;
+        if (quiet) lua.set_number(*quiet);
+        else lua.set_nil();
+        return 1;
+    }
+
     // mode: "" the character and the largest records; "classes" how many
     // records each class has; "c:<index>,<index>" the records of those classes;
     // "x:<id>,<id>" the raw blobs of those records, as hex.
@@ -325,6 +364,7 @@ namespace
             ModName = L"CoopSyncNative";
             ModVersion = L"1";
             g_in.reserve(coopsync::RING_BYTES);
+            coopsync::net::loaded();
         }
 
         ~CoopSyncNative() override
@@ -355,6 +395,11 @@ namespace
             lua.register_function("CoopNativeFnv", &fnv);
             lua.register_function("CoopNativeStartCoopnet", &start_coopnet);
             lua.register_function("CoopNativeSaveDump", &save_dump);
+            lua.register_function("CoopNativeNetChosen", &net_chosen);
+            lua.register_function("CoopNativeNetStart", &net_start);
+            lua.register_function("CoopNativeNetSend", &net_send);
+            lua.register_function("CoopNativeNetRecv", &net_recv);
+            lua.register_function("CoopNativeNetAlive", &net_alive);
             // A new start of the Lua mod: its handles were for the one before.
             coopsync::objects::reset();
             coopsync::objects::register_all(lua);
@@ -382,6 +427,13 @@ namespace
         const bool m_stays = stay_loaded();
     };
 } // namespace
+
+// The only word a closing game gives: UE4SS does not unload its mods.
+BOOL WINAPI DllMain(HINSTANCE, DWORD reason, LPVOID)
+{
+    if (reason == DLL_PROCESS_DETACH) coopsync::net::ending();
+    return TRUE;
+}
 
 extern "C" __declspec(dllexport) RC::CppUserModBase* start_mod()
 {

@@ -275,8 +275,10 @@ end
 
 -- coopnet found a newer release on GitHub (update|0|available|x.y.z). The
 -- download is verified there; quitting lets coopnet run the installer, which
--- starts the game again through Steam.
-local upd = { version = nil, pct = nil, ready = false, failed = false, check = nil, checkAt = 0, channel = nil }
+-- starts the game again through Steam. The network part in the game starts the
+-- installer first (declined: No in Windows' prompt) and only then is the game closed;
+-- on Linux it installs under the running game (installed).
+local upd = { version = nil, pct = nil, ready = false, failed = false, installing = false, declined = false, installed = false, check = nil, checkAt = 0, channel = nil }
 local CHANNELS = { "stable", "nightly" }
 -- Asked when the Multiplayer window opens on a newer version, Yes installs straight
 -- through (user 2026-12-20). declined: the version answered No, not asked again.
@@ -288,14 +290,23 @@ local function startDownload()
 end
 
 local function quitToInstall()
+    if net.inGameQuiet() then
+        log("uppdatering: startar installationen av %s", upd.version)
+        upd.installing, upd.declined, upd.failed = true, false, false
+        net.send("update", "install")
+        return
+    end
     log("uppdatering: avslutar för installation av %s", upd.version)
     UEHelpers.GetKismetSystemLibrary():QuitGame(localPC(), localPC(), 0, false)
 end
 
 local function updateEntry(add)
     if not upd.version then return end
-    if upd.ready then
-        add(T("update_restart", upd.version), quitToInstall, "help_update")
+    if upd.installed then
+        add(T("update_installed", upd.version), restartGame, "help_update")
+    elseif upd.ready then
+        add(T(upd.declined and "update_declined" or upd.failed and "update_failed" or "update_restart", upd.version),
+            not upd.installing and quitToInstall, "help_update")
     elseif upd.pct then
         add(T("update_downloading", upd.pct), false, "help_update")
     else
@@ -346,7 +357,7 @@ end
 local function setChannel(i)
     if CHANNELS[i] == upd.channel then return end
     upd.channel = CHANNELS[i]
-    upd.version, upd.ready, upd.failed = nil, false, false
+    upd.version, upd.ready, upd.failed, upd.declined = nil, false, false, false
     upd.check, upd.checkAt = "checking", os.time()
     ask.install, ask.declined = false, nil
     net.send("update", "channel", upd.channel)
@@ -1280,7 +1291,10 @@ function M.handle(msg)
         elseif what == "channel" then upd.channel = msg[4]
         elseif what == "latest" then upd.check = "latest"
         elseif what == "unavailable" then upd.check = "unavailable"
-        elseif what == "error" and upd.version then upd.failed, upd.pct = true, nil
+        elseif what == "installing" then restartGame()
+        elseif what == "declined" then upd.declined, upd.installing = true, false
+        elseif what == "installed" then upd.installed, upd.installing = true, false
+        elseif what == "error" and upd.version then upd.failed, upd.pct, upd.installing = true, nil, false
         end
         return true
     end

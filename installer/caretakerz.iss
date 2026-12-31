@@ -42,6 +42,9 @@ Source: "ue4ss\ue4ss\*"; Excludes: "UE4SS.dll"; DestDir: "{#Win64}\ue4ss"; Flags
 Source: "..\mod\CoopSync\Scripts\*.lua"; DestDir: "{#ModDir}\Scripts"; Flags: ignoreversion
 Source: "..\mod\CoopSync\coopnet\*"; DestDir: "{#ModDir}\coopnet"; Flags: ignoreversion recursesubdirs
 Source: "..\mod\CoopSync\dlls\main.dll"; DestDir: "{#ModDir}\dlls"; Flags: ignoreversion
+Source: "..\native\vendor\nlohmann\LICENSE.MIT"; DestDir: "{#ModDir}\dlls"; DestName: "LICENSE-nlohmann-json.txt"; Flags: ignoreversion
+Source: "..\native\vendor\zlib\LICENSE"; DestDir: "{#ModDir}\dlls"; DestName: "LICENSE-zlib.txt"; Flags: ignoreversion
+Source: "..\mod\CoopSync\webhook.txt"; DestDir: "{#ModDir}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "enabled.txt"; DestDir: "{#ModDir}"; Flags: ignoreversion
 
 [INI]

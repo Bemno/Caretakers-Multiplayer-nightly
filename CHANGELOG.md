@@ -1,15 +1,13 @@
 # Changelog
 
-## 0.3.00-n8 — 2026-12-31
+## 0.3.00-n9 — 2026-12-31
 
-The guest keeps their own hotbar, box names and colors show up right away, and loot barrels no longer vanish while you are near them. Both players need this version.
+Fixes two ways a save could be overwritten, and brings an optional new network part to try.
 
-- The guest has their own hotbar (keys 1-8) when they come back, not the host's. The first time after this update it is still the host's; set it up once and it stays
-- Rename a box, or change its color or icons, and the other player sees it at once
-- Fix: loot barrels in the sea could disappear for both players while the guest was close
-- Fix: scrap ground up on a floor the other player had not loaded yet could be ground up a second time
-- Fix: a cable that snapped far away stayed at the other player and was pulled back and forth every second. This may have caused a crash, but that is not proven, so please keep sending reports
-- Multiplayer menu: switching between host and guest needs a restart, and the game now asks with a clear question and a Quit button
+- Leaving co-op while another program (antivirus, cloud sync) holds a save file no longer stops the cleanup halfway. Before, the next start could overwrite newer singleplayer saves.
+- Singleplayer saves made after a crash in multiplayer are left alone at the next start.
+- Two games on the same computer: the second one's menu now shows the worlds the first one is playing. Their slots looked free, and a new world there could overwrite them.
+- New, off by default: the network part can run inside the game instead of in coopnet.exe. To try it, put a file named coopnet_val.txt with the text dll in the CoopSync mod folder; delete the file to go back. It works together with players who use coopnet.exe. Not tested yet over Steam between two players or on Linux, so please report how it goes.
 
 ## 0.2.99 — 2026-12-28
 

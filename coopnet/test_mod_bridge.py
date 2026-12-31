@@ -25,7 +25,7 @@ def _wire(a, b, tmp_path):
 
 
 def test_mod_pack_is_dropped_until_the_guest_says_yes(tmp_path):
-    a, b = _pair(tmp_path)
+    a, b = _pair(tmp_path, port=47121)
     host_mods, guest_mods = _wire(a, b, tmp_path)
     path, _ = modpack.pack(str(host_mods), ["CoolMod"], str(tmp_path / "out"))
     _lua(a, f"sendfile|9|{path}|{modpack.STAGE}")
@@ -41,7 +41,7 @@ def test_mod_pack_is_dropped_until_the_guest_says_yes(tmp_path):
 
 
 def test_the_guest_gets_and_installs_the_pack(tmp_path):
-    a, b = _pair(tmp_path)
+    a, b = _pair(tmp_path, port=47121)
     host_mods, guest_mods = _wire(a, b, tmp_path)
     _lua(b, "modpack|5|want")            # the click in the menu
     assert _run(a, b, lambda: "modpack|0|wanted" in _in(b), seconds=5)

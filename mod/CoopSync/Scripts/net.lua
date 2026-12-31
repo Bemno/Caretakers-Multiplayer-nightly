@@ -1,5 +1,6 @@
--- Line-based link to coopnet.py through two append-only files.
+-- Line-based link to coopnet through two append-only files.
 -- out.log: written here, read by coopnet. in.log: written by coopnet, read here.
+-- With the network part in the game (native/src/net_thread.hpp) the lines go to its thread instead.
 local M = {}
 
 local OUT, IN
@@ -14,6 +15,7 @@ local outFile, inFile
 -- reader waits for.
 local IO_LIMIT = 1048576
 local inWait, inGen, outTrimmed = nil, 0, nil
+local inGame, ended = false, false
 
 local function fileSize(path)
     local f = io.open(path, "rb")
@@ -28,6 +30,25 @@ function M.init(role)
     local dir = "ue4ss/Mods/CoopSync/io/" .. role .. "/"
     OUT, IN = dir .. "out.log", dir .. "in.log"
     inOffset = fileSize(IN)
+end
+
+-- Starts the network part in the game when it is the chosen one: true, or false and why.
+function M.startInGame(args)
+    if type(CoopNativeNetStart) ~= "function" then return false, "main.dll saknar nätdelen" end
+    if not CoopNativeNetChosen() then return false end
+    -- Not started again when it runs: that throws away the lines waiting here.
+    if inGame and CoopNativeNetAlive() then return true end
+    ended = ended or inGame
+    inGame = false
+    if ended then return false, "tråden har slutat" end
+    inGame = CoopNativeNetStart(args)
+    return inGame, not inGame and "tråden startade inte" or nil
+end
+
+-- Seconds since the thread last went round; nil when it does not run. false: it is not in use.
+function M.inGameQuiet()
+    if not inGame then return false end
+    return CoopNativeNetAlive()
 end
 
 -- While the test bench replays a recording here (uppspela.lua), nothing that
@@ -53,6 +74,7 @@ function M.send(kind, ...)
 end
 
 function M.writeLine(line)
+    if inGame then return CoopNativeNetSend(line) end
     if not outFile then outFile = io.open(OUT, "ab") end
     if not outFile then return false end
     local ok = pcall(function()
@@ -84,8 +106,19 @@ local function trimOut(line)
     end
 end
 
+local function split(line, msgs)
+    local fields = {}
+    for part in (line .. "|"):gmatch("([^|]*)|") do fields[#fields + 1] = part end
+    if #fields >= 2 then msgs[#msgs + 1] = fields end
+end
+
 -- Returns a list of messages, each a table {kind, seq, field1, ...}.
 function M.receive()
+    if inGame then
+        local msgs = {}
+        for line in (CoopNativeNetRecv() or ""):gmatch("([^\n]*)\n") do split(line, msgs) end
+        return msgs
+    end
     if not inFile then inFile = io.open(IN, "rb") end
     local f = inFile
     if not f then return {} end
@@ -117,9 +150,7 @@ function M.receive()
         if line:sub(1, 9) == "iofull|0|" then
             trimOut(line)
         elseif line:sub(1, 9) ~= "iotrim|0|" then
-            local fields = {}
-            for part in (line .. "|"):gmatch("([^|]*)|") do fields[#fields + 1] = part end
-            if #fields >= 2 then msgs[#msgs + 1] = fields end
+            split(line, msgs)
         end
     end
     if inOffset >= IO_LIMIT and inOffset == size then

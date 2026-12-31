@@ -15,6 +15,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "out"
+ZLIB = [HERE / "vendor/zlib" / f"{n}.c" for n in ("adler32", "crc32", "deflate", "inflate", "inftrees", "inffast", "trees", "zutil")]
+LIBS = [f"{n}.lib" for n in ("ws2_32", "winhttp", "bcrypt", "user32", "shell32", "ole32", "advapi32")]
 DLL = OUT / "main.dll"
 FLAGS = "/nologo /std:c++latest /O2 /MD /EHsc /W4 /WX /wd4324 /utf-8 /DNDEBUG /DNOMINMAX /DWIN32_LEAN_AND_MEAN".split()
 
@@ -87,6 +89,23 @@ def version_rc(version):
     return VERSION_RC.format(numbers=",".join(numbers), version=version)
 
 
+def zlib_objects():
+    done = [OUT / f"{c.stem}.obj" for c in ZLIB]
+    if not all(o.exists() for o in done):
+        run("cl", "/nologo", "/c", "/O2", "/MD", "/W0", *ZLIB)
+    return done
+
+
+def build_netcli():
+    """The network part as a program with coopnet.py's command line, for native/test/net."""
+    OUT.mkdir(exist_ok=True)
+    exe = OUT / "netcli.exe"
+    sources = [HERE / "test/netcli.cpp", *(HERE / "src").glob("net_*.hpp")]
+    if not exe.exists() or exe.stat().st_mtime < max(s.stat().st_mtime for s in sources):
+        run("cl", *FLAGS, HERE / "test/netcli.cpp", *zlib_objects(), "/Fe:netcli.exe", "/link", *LIBS)
+    return exe
+
+
 def build(ue4ss_dll, dest=None, version="0.0.0"):
     OUT.mkdir(exist_ok=True)
     missing = set(wanted()) - exports(ue4ss_dll)
@@ -95,7 +114,7 @@ def build(ue4ss_dll, dest=None, version="0.0.0"):
     run("lib", "/nologo", "/machine:x64", f"/def:{HERE / 'src/ue4ss.def'}", "/out:ue4ss.lib")
     (OUT / "version.rc").write_text(version_rc(version), encoding="ascii")
     run("rc", "/nologo", "/fo", "version.res", "version.rc")
-    run("cl", *FLAGS, "/LD", HERE / "src/main.cpp", "/Fe:main.dll", "/link", "ue4ss.lib", "version.res")
+    run("cl", *FLAGS, "/LD", HERE / "src/main.cpp", *zlib_objects(), "/Fe:main.dll", "/link", "ue4ss.lib", "version.res", *LIBS)
     if dest:
         Path(dest).mkdir(parents=True, exist_ok=True)
         shutil.copy(DLL, Path(dest) / "main.dll")

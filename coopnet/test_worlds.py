@@ -1,4 +1,6 @@
 import os
+import subprocess
+import sys
 
 import pytest
 
@@ -231,3 +233,24 @@ def test_an_older_version_sends_no_parents_and_bad_ones_are_refused(two, tmp_pat
     assert give(a, b, "Slot1", old, tmp_path) == ("Slot1", "new")
     with pytest.raises(ValueError):
         worlds.check({**info, "from": ["../x"]})
+
+
+def test_worlds_in_another_games_session_are_listed(two, tmp_path):
+    """Two games on one computer: the first has the worlds in SaveGames. Slots that looked
+    empty in the second one's menu could be written over."""
+    a, _ = two
+    a.play("Slot1", b"one")
+    a.play("Slot2", b"two")
+    a.saves.guard_on()
+    vault = tmp_path / "a/Saved/CoopWorlds/.vakt"
+    mine = next(vault.glob(saves.OWNER + "*"))
+    game = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        mine.rename(vault / f"{saves.OWNER}{game.pid}-{saves.process_start(game.pid)}")
+        second = Player(tmp_path / "a")
+        (tmp_path / "a/Saved/CoopWorlds/Slot2.sav").write_bytes(b"both places")
+        assert second.names() == {"Slot1": "host", "Slot2": "host"} and len(second.worlds.listing()) == 2
+        assert [n for n, _ in second.saves.worlds()] == ["Slot2"]
+    finally:
+        game.kill()
+        game.wait()

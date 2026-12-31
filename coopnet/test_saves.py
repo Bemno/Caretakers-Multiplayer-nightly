@@ -297,3 +297,192 @@ def test_move_all_waits_out_a_folder_being_removed(tmp_path, monkeypatch):
     monkeypatch.setattr(saves.time, "sleep", lambda s: None)
     saves._move_all(str(src), str(tmp_path / "store"))
     assert len(calls) == 3
+
+
+def _leftover(tmp_path, seen, pid=999_999_999):
+    """A session that died at `seen`: its marker says so, and its process is gone."""
+    s = _tree(tmp_path)
+    s.guard_on()
+    for f in os.listdir(s.vault):
+        if f.startswith(saves.OWNER):
+            os.remove(os.path.join(s.vault, f))
+    marker = os.path.join(s.vault, f"{saves.OWNER}{pid}-1")
+    open(marker, "wb").close()
+    os.utime(marker, (seen, seen))
+    return tmp_path / "SaveGames" / SID, saves.Saves(str(tmp_path / "SaveGames" / "Coop"))
+
+
+def test_save_made_after_crash_kept(tmp_path):
+    sp, s2 = _leftover(tmp_path, time.time() - 3600)
+    (sp / f"{SID}_0.sav").write_bytes(b"spelad efter kraschen")
+    (sp / f"{SID}_7.sav").write_bytes(b"ny plats efter kraschen")
+    assert s2.recover_leftover() == []
+    assert (sp / f"{SID}_0.sav").read_bytes() == b"spelad efter kraschen"
+    assert (sp / f"{SID}_7.sav").read_bytes() == b"ny plats efter kraschen"
+    assert not os.path.exists(s2.vault)
+
+
+def test_autosave_during_session_restored(tmp_path):
+    seen = time.time() + 3600
+    sp, s2 = _leftover(tmp_path, seen)
+    (sp / f"{SID}_AutoSave_0.sav").write_bytes(b"coop skrev har")
+    (sp / f"{SID}_7.sav").write_bytes(b"coop skapade")
+    assert len(s2.recover_leftover()) == 2
+    assert (sp / f"{SID}_AutoSave_0.sav").read_bytes() == b"spelarens autosave"
+    assert not (sp / f"{SID}_7.sav").exists()
+
+
+def test_running_session_not_touched(tmp_path):
+    import subprocess
+    import sys
+    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        sp, s2 = _leftover(tmp_path, time.time())
+        os.rename(os.path.join(s2.vault, f"{saves.OWNER}999999999-1"),
+                  os.path.join(s2.vault, f"{saves.OWNER}{other.pid}-{saves.process_start(other.pid)}"))
+        (sp / f"{SID}_0.sav").write_bytes(b"coop skrev har")
+        assert s2.recover_leftover() == []
+        s2.guard_off()
+        assert os.path.exists(os.path.join(s2.vault, "manifest.json"))
+        assert (tmp_path / "SaveGames" / "Coop" / "a.sav").exists()
+    finally:
+        other.kill()
+        other.wait()
+    assert s2.recover_leftover()
+    assert (sp / f"{SID}_0.sav").read_bytes() == b"sp0"
+
+
+def test_old_manifest_still_restores(tmp_path):
+    sp, s2 = _leftover(tmp_path, 0)
+    os.remove(os.path.join(s2.vault, f"{saves.OWNER}999999999-1"))
+    (sp / f"{SID}_0.sav").write_bytes(b"coop skrev har")
+    assert s2.recover_leftover()
+    assert (sp / f"{SID}_0.sav").read_bytes() == b"sp0"
+
+
+def test_pid_reused_is_not_owner(tmp_path):
+    sp, s2 = _leftover(tmp_path, time.time() + 60, pid=os.getppid())
+    (sp / f"{SID}_0.sav").write_bytes(b"coop skrev har")
+    assert s2.recover_leftover()
+    assert (sp / f"{SID}_0.sav").read_bytes() == b"sp0"
+
+
+def test_guard_check_keeps_marker_fresh(tmp_path):
+    s = _tree(tmp_path)
+    s.guard_on()
+    marker = [os.path.join(s.vault, f) for f in os.listdir(s.vault) if f.startswith(saves.OWNER)]
+    assert len(marker) == 1
+    os.utime(marker[0], (1000, 1000))
+    s.guard_check()
+    assert os.path.getmtime(marker[0]) > time.time() - 5
+
+
+def test_restore_cut_short_leaves_no_half_save(tmp_path, monkeypatch):
+    import pytest
+    seen = time.time()
+    sp, s2 = _leftover(tmp_path, seen)
+    (sp / f"{SID}_0.sav").write_bytes(b"coop skrev har")
+    real = saves.shutil.copy2
+
+    def killed(src, dst, *a, **k):
+        with open(dst, "wb") as f:
+            f.write(b"s")
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(saves.shutil, "copy2", killed)
+    with pytest.raises(KeyboardInterrupt):
+        s2.recover_leftover()
+    monkeypatch.setattr(saves.shutil, "copy2", real)
+    monkeypatch.setattr(saves, "AFTER", -3600)
+    saves.Saves(str(tmp_path / "SaveGames" / "Coop")).recover_leftover()
+    assert (sp / f"{SID}_0.sav").read_bytes() == b"sp0"
+
+
+def test_vault_cut_short_while_dropped(tmp_path, monkeypatch):
+    sp, s2 = _leftover(tmp_path, time.time())
+    first = []
+    real = os.remove
+    monkeypatch.setattr(saves.os, "remove", lambda p, *a, **k: (first.append(str(p)), real(p, *a, **k))[1])
+    s2.guard_off()
+    assert [p for p in first if saves.OWNER not in p][0].endswith("manifest.json")
+
+
+class Held:
+    """A file another program has open without letting it be replaced (antivirus, cloud sync)."""
+
+    def __init__(self, path):
+        import ctypes
+        from ctypes import wintypes
+        self.k = ctypes.WinDLL("kernel32", use_last_error=True)
+        self.k.CreateFileW.restype = wintypes.HANDLE
+        self.k.CloseHandle.argtypes = [wintypes.HANDLE]
+        self.h = self.k.CreateFileW(str(path), 0x80000000, 1 | 2, None, 3, 0, None)
+        assert self.h != wintypes.HANDLE(-1).value
+
+    def close(self):
+        self.k.CloseHandle(self.h)
+
+
+def test_held_save_keeps_the_vault(tmp_path):
+    """A save that cannot be put back when the player leaves: the others go back, and it does at the next try."""
+    import pytest
+    s = _tree(tmp_path)
+    s.guard_on()
+    sp = tmp_path / "SaveGames" / SID
+    held, other = sp / f"{SID}_0.sav", sp / f"{SID}_5.sav"
+    held.write_bytes(b"coop")
+    other.write_bytes(b"coop")
+    h = Held(held)
+    with pytest.raises(OSError):
+        s.guard_end()
+    assert other.read_bytes() == b"sp5"
+    h.close()
+    s.recover_leftover()
+    assert held.read_bytes() == b"sp0" and not os.path.exists(s.vault) and [w for w, _ in s.worlds()] == ["a"]
+
+
+def test_held_world_does_not_roll_back_later_saves(tmp_path):
+    """The world could not leave SaveGames/Coop; the player's saves from then on are their own."""
+    import pytest
+    s = _tree(tmp_path)
+    s.guard_on()
+    h = Held(tmp_path / "SaveGames/Coop/a.sav")
+    with pytest.raises(OSError):
+        s.guard_end()
+    h.close()
+    own = tmp_path / "SaveGames" / SID / f"{SID}_0.sav"
+    own.write_bytes(b"singleplayer afterwards")
+    os.utime(own, (time.time() + 7200,) * 2)
+    saves.Saves(str(tmp_path / "SaveGames" / "Coop")).recover_leftover()
+    assert own.read_bytes() == b"singleplayer afterwards"
+    assert [w for w, _ in s.worlds()] == ["a"] and not os.path.exists(s.vault)
+
+
+def test_new_session_after_a_held_world(tmp_path):
+    """Hosting again before the last session was cleared: saves made in between stay."""
+    import pytest
+    s = _tree(tmp_path)
+    s.guard_on()
+    h = Held(tmp_path / "SaveGames/Coop/a.sav")
+    with pytest.raises(OSError):
+        s.guard_end()
+    h.close()
+    own = tmp_path / "SaveGames" / SID / f"{SID}_0.sav"
+    own.write_bytes(b"in between")
+    os.utime(own, (time.time() + 7200,) * 2)
+    s.guard_on()
+    own.write_bytes(b"coop")
+    s.guard_end()
+    assert own.read_bytes() == b"in between"
+
+
+def test_held_at_the_start_does_not_raise(tmp_path):
+    s = _tree(tmp_path)
+    s.guard_on()
+    own = tmp_path / "SaveGames" / SID / f"{SID}_0.sav"
+    own.write_bytes(b"coop")
+    h = Held(own)
+    new = saves.Saves(str(tmp_path / "SaveGames" / "Coop"))
+    assert new.recover_leftover() == []
+    h.close()
+    assert new.recover_leftover() and own.read_bytes() == b"sp0"
