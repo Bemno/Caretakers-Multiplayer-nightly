@@ -1,13 +1,15 @@
 # Changelog
 
-## 0.3.00-n7 — 2026-12-30
+## 0.3.00-n8 — 2026-12-31
 
-The boat should no longer take off on its own, and a gyrocopter parked on deck stays where you left it. Both players need this version.
+The guest keeps their own hotbar, box names and colors show up right away, and loot barrels no longer vanish while you are near them. Both players need this version.
 
-- Flying boat: something solid stuck to the hull could push the boat into the air the moment the other player's game took over. The mod now finds such things and stops them from pushing. If your boat still rises, please send a report from the game.
-- A gyrocopter or other vehicle parked on the boat stays in its place on deck for both players when the boat sails, whoever drives (found by meigrafd)
-- The host's game no longer lowers the fuel and engine power of a vehicle the guest is driving, which could stop the gyrocopter's engine at takeoff (found by meigrafd)
-- A cable end you just moved no longer jumps back to its old socket when the other player changes the cable's length at the same time (found by meigrafd)
+- The guest has their own hotbar (keys 1-8) when they come back, not the host's. The first time after this update it is still the host's; set it up once and it stays
+- Rename a box, or change its color or icons, and the other player sees it at once
+- Fix: loot barrels in the sea could disappear for both players while the guest was close
+- Fix: scrap ground up on a floor the other player had not loaded yet could be ground up a second time
+- Fix: a cable that snapped far away stayed at the other player and was pulled back and forth every second. This may have caused a crash, but that is not proven, so please keep sending reports
+- Multiplayer menu: switching between host and guest needs a restart, and the game now asks with a clear question and a Quit button
 
 ## 0.2.99 — 2026-12-28
 

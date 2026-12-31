@@ -342,6 +342,7 @@ local function switchBlocked(r)
     if ranAs and ranAs ~= r then
         log("%s nekad: spelet har redan kört som %s, starta om", r, ranAs)
         status("restart_to_switch")
+        if levelName() ~= MAP then M.switchAsked = r end
         return true
     end
     return false

@@ -473,6 +473,11 @@ local function onEndPlay(ctx, reason)
     -- (report 20261226-121410-e242). Sent if the game marks it as gone for good (flushGone).
     local junk = far and M.seaJunk[id]
     M.seaJunk[id] = nil
+    -- A cable snapped as its owner walked off lies far away too: counted as unloading, the
+    -- other's copy hung after the owner's puppet for 40 minutes (report 20261230-185927-117b).
+    if far and not junk then
+        pcall(function() junk = actor:GetClass():GetFName():ToString():find("^BP_ModuleCable_") ~= nil end)
+    end
     if junk then
         goneQueue[#goneQueue + 1] = { id = id, wireId = wireId, name = actor:GetFullName(), addr = actor:GetAddress(), far = true }
         return
@@ -2370,12 +2375,45 @@ local function pendingPath()
     return M.isHost and world and M.ioName and ("ue4ss/Mods/CoopSync/io/" .. M.ioName .. "/borta_" .. world .. ".txt")
 end
 
+-- Level scrap given up on: what the other player ground on a floor this game had not
+-- loaded, though this player stood within PENDING_NEAR. It came with the level later and
+-- could be ground once more (report 20261230-180700-be41). Tried again when a thing of
+-- the kind turns up near the place; nothing like it was free there when it was given up.
+M.late = {}
+M.LATE_MOST = 300
+function M.keepLate(e)
+    e.item = (e.f[1] or ""):match("^@[^@]+@(.+)$")
+    if e.move or not e.item or not require("drops").isJunk(e.item) then return false end
+    if #M.late >= M.LATE_MOST then table.remove(M.late, 1) end
+    M.late[#M.late + 1] = e
+    return true
+end
+
+function M.lateNew(actor)
+    local item, l = itemName(actor), nil
+    for i = #M.late, 1, -1 do
+        local e = M.late[i]
+        if e.item == item then
+            l = l or actor:K2_GetActorLocation()
+            local x, y, z = tonumber(e.f[2]), tonumber(e.f[3]), tonumber(e.f[4])
+            if (l.X - x) ^ 2 + (l.Y - y) ^ 2 + (l.Z - z) ^ 2 < M.LOOSE.RADIUS ^ 2 then
+                table.remove(M.late, i)
+                -- Not at once: a copy of the other's thing is linked to theirs a moment later.
+                e.misses, e.at = 0, now()
+                pendingGone[#pendingGone + 1] = e
+            end
+        end
+    end
+end
+
 local function savePending()
     local path = pendingPath()
     if not path then return end
     local f = io.open(path, "w")
     if not f then return end
-    for _, e in ipairs(pendingGone) do
+    local all = { table.unpack(pendingGone) }
+    for _, e in ipairs(M.late) do all[#all + 1] = e end
+    for _, e in ipairs(all) do
         if tonumber(e.f[4]) then
             local row = { e.id, e.f[1], e.f[2], e.f[3], e.f[4] }
             if e.move then for _, v in ipairs(e.move) do row[#row + 1] = v end end
@@ -2450,7 +2488,7 @@ end
 
 function ensureLoaded()
     if M.isHost and pendingFor ~= require("lobby").home() then
-        pendingGone = {}
+        pendingGone, M.late = {}, {}
         loadPending()
     end
 end
@@ -2488,7 +2526,8 @@ function retryPending()
             elseif d and d < PENDING_NEAR then
                 e.misses = e.misses + 1
                 if e.misses >= PENDING_MISSES then
-                    log("borta: väntande %s (%s) finns inte på platsen, ges upp", e.id, tostring(e.f[1]))
+                    log("borta: väntande %s (%s) finns inte på platsen, %s", e.id, tostring(e.f[1]),
+                        M.keepLate(e) and "väntar på att den laddas" or "ges upp")
                     table.remove(pendingGone, i)
                     changed = true
                 end
@@ -2853,7 +2892,7 @@ function M.reset()
     M.zeroIds, M.zeroPaired, M.zName, M.loose = {}, {}, {}, {}
     muteUntil, stampOffset, goneQueue, reloadWait = 0, nil, {}, {}
     PLAYED.at = {}
-    pendingGone, pendingFor = {}, nil
+    pendingGone, pendingFor, M.late = {}, nil, {}
     boxes, boxListAt, boxPollAt, boxSeen, boxQuiet = {}, -100, -100, {}, {}
     live, paused = false, false
 end

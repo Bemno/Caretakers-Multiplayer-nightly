@@ -258,12 +258,14 @@ end
 local currentMenu
 local function typed(key) return readBox(currentMenu, key) end
 
+local switchBack = "join"
+
 local copiedUntil = 0    -- the Copy button says "Copied" until then
 
 -- After a mod install the game has to start again: UE4SS loads the mods
 -- while the game starts.
 local function restartGame()
-    log("mods: restarting the game")
+    log("restarting the game")
     UEHelpers.GetKismetSystemLibrary():QuitGame(localPC(), localPC(), 0, false)
 end
 
@@ -450,6 +452,14 @@ local function entries()
         return function() drafts.report, reportWhich, reportBack = "", which, back bugreport.reset() page = "report" end
     end
     if page == "main" then return e end
+    -- As a line in the menu it was missed: a player pressed Join 16 times (report 2026-12-30).
+    -- The game's own dialog (joinask.lua) crashed on the title screen.
+    if page == "switchask" then
+        add(T("restart_to_switch"), false)
+        add(T("host_lost_quit"), restartGame, "switch_body")
+        add(T("update_no"), go(switchBack), "help_back").withPrev = true
+        return e
+    end
     if page == "updateask" then
         add(T("update_ask", upd.version), false)
         add(T("update_yes", upd.version), function()
@@ -1478,6 +1488,12 @@ function M.tick()
             local ok, err = pcall(ours[a])
             if not ok then log("menyfel: %s", tostring(err)) end
         end
+    end
+    -- After the clicks: a button's own page change must not win.
+    if lobby.switchAsked then
+        switchBack = lobby.switchAsked == "guest" and "join" or "host"
+        PAGE_TAB.switchask = PAGE_TAB[switchBack]
+        page, lobby.switchAsked = "switchask", nil
     end
     pollValues(menu)
     pollMouse(menu)

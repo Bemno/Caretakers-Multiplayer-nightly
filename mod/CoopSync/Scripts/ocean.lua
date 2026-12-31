@@ -111,6 +111,7 @@ local function loot()
                 end
             end
             cache[addr] = c
+            if (c.zero or c.id) and not (was and (was.zero or was.id)) and next(props.late) then props.lateNew(a) end
             if not c.none then list[#list + 1] = { actor = a, id = c.id, item = c.item, sack = c.sack, saved = c.saved } end
         end)
     end
@@ -545,6 +546,10 @@ local function makeBuoy(msg)
     end
     props.alias(w, tostring(mine), pc)
     a.InitialLootSpawned = msg[9] == "1"
+    -- An empty barrel sinks and goes after about 100 s, and the copy is empty until the
+    -- guest comes near (boxes.lua): it went, near the guest also at the host (report
+    -- 20261230-182128-0562). The host's sinks when it is emptied, and takes this one along.
+    pcall(function() a.CanSink = false end)
     stopAreas()
     a.RootComponent:SetSimulatePhysics(false)
     -- Without physics nothing pushes it: the boat goes through, aiming still finds it.

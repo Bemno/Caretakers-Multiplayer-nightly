@@ -294,6 +294,7 @@ end
 local CABLE_POLL_SECONDS = 1
 local copies = {}           -- local save ids of cables summoned as copies
 M.copyOf = {}               -- cable key -> { id, path } of the copy made last
+M.trims = {}                -- cable key -> how often in a row a copy was cut back
 M.copyLen = {}              -- cable key -> length of a copy while plugged at both ends
 local shapeLast = {}        -- key -> the other game's last cable shape, given again to a remade copy
 local lastPoll = 0
@@ -1002,10 +1003,24 @@ local function pollCables()
                 -- while the owner's lay at 18 m (bench 2026-12-17). Kept at its plugged length.
                 if isCopy and okL and len then
                     if a ~= "-" and b ~= "-" then
-                        M.copyLen[key] = len
+                        M.copyLen[key], M.trims[key] = len, nil
                     elseif M.copyLen[key] and len > M.copyLen[key] + 100 then
                         setLength(c, nil, M.copyLen[key])
                         log("kabel %s: kopian lös i ena änden, %.0f cm tillbaka till %.0f", key, len, M.copyLen[key])
+                        -- Out again every second: the end is held at a puppet too far off for
+                        -- it, and the owner has not said so. Cut and drawn out by turns 2433
+                        -- times until the game crashed (report 20261230-185927-117b).
+                        local t = M.trims[key]
+                        t = t and now() - t.at < 5 and t or { n = 0 }
+                        t.n, t.at = t.n + 1, now()
+                        M.trims[key] = t
+                        if t.n >= 5 and M.letGo(key) then
+                            M.trims[key] = nil
+                            local at = (a == "-" and c.SphereB or c.SphereA):K2_GetComponentLocation()
+                            at.Z = at.Z + 50
+                            c[a == "-" and "SphereA" or "SphereB"]:K2_SetWorldLocation(at, false, {}, true)
+                            log("kabel %s: lösa änden når inte den andra, läggs vid uttaget", key)
+                        end
                     end
                 end
                 -- Copies only report plug changes; their length follows the owner's.
@@ -1127,6 +1142,11 @@ end
 local spawnCopy
 local props_goneHook
 local follow = {}           -- key -> { path, side }: copy ends held by the other player
+function M.letGo(key)
+    local had = follow[key] ~= nil
+    follow[key] = nil
+    return had
+end
 
 local givenAway = {}        -- key -> until time; messages about it wait until then
 
@@ -3367,6 +3387,7 @@ function M.reset()
     mooringCopies, mooringPlugged, emptiedAt, returned, lastMooringCheck = {}, {}, {}, {}, 0
     follow, givenAway, lastCharge, chargeSent, typesOf, agreed = {}, {}, -100, {}, {}, {}
     M.HAND.at, M.HAND.done, M.HAND.tryAt, M.HAND.left = {}, {}, -100, nil
+    M.trims = {}
     FZ.list, M.copyLen, M.copyOf, FZ.rest, FZ.rewritten, M.rest.due = {}, {}, {}, {}, {}, {}
     goneEarly, consumedOf, looseInfo, retries, dirStates, chargeMiss = {}, {}, {}, {}, {}, {}
     spawnLog, skippedMooring, blockedEnds, deferred, limited, missingSince = {}, {}, {}, {}, {}, {}

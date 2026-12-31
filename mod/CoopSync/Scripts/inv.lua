@@ -169,6 +169,85 @@ local function snapshot()
     return lines, unreadable
 end
 
+local function loadItem(path)
+    local item = StaticFindObject(path)
+    if not (item and item:IsValid()) then
+        pcall(LoadAsset, path:match("^(.-)%.") or path)
+        item = StaticFindObject(path)
+    end
+    return item and item:IsValid() and item or nil
+end
+
+local pendingEquip -- worn items put in the backpack at restore, waiting to be moved to their slot
+
+-- The action bar lies in the world's save, so the guest came in with the host's (report
+-- 20261230-175146-33a3). One line per slot: #falt|slot|item path|count|flags|version.
+local BAR_WAIT = 3
+local barKept               -- the lines of a bar that could not be put back: written again as they were
+local pendingBar
+
+local function barOf()
+    local ps = localPC().PlayerState
+    local b = ps and ps:IsValid() and ps.ActionBar
+    return b and b:IsValid() and b or nil
+end
+
+local function barLines()
+    if pendingBar then return pendingBar.lines end
+    if barKept then return barKept end
+    local b = barOf()
+    if not b then return {} end
+    local byName, out = {}, {}
+    for _, e in ipairs(b:GetAllItems() or {}) do
+        local okG, it = pcall(function() return e:get() end)
+        it = (okG and it) or e
+        if it:IsValid() then byName[it:GetFName():ToString()] = pathOf(it) end
+    end
+    b.Items:ForEach(function(k, v)
+        local s = v:get()
+        local path = byName[s.AssetName:ToString()]
+        if path then out[#out + 1] = string.format("#falt|%d|%s|%d|%d|%d", k:get(), path, s.Data.ItemCount, s.Data.Flags, s.Data.Version) end
+    end)
+    table.sort(out)
+    if #out == 0 then out[1] = "#falt|tomt" end
+    return out
+end
+
+local function setBar(lines)
+    local b, want = barOf(), {}
+    if not b then error("inget snabbfält") end
+    for _, line in ipairs(lines) do
+        local slot, path, count, flags, version = line:match("^#falt|(%d+)|([^|]*)|(%d+)|(%d+)|(%-?%d+)$")
+        if slot then
+            want[tonumber(slot)] = { path = path, line = line, data = { ItemCount = tonumber(count), Flags = tonumber(flags), Version = tonumber(version) } }
+        end
+    end
+    local old = {}
+    b.Items:ForEach(function(k, v) old[#old + 1] = { slot = k:get(), n = v:get().Data.ItemCount } end)
+    for _, o in ipairs(old) do b:RemoveSlot(o.slot, o.n, true) end
+    local n = 0
+    for slot, w in pairs(want) do
+        local item = loadItem(w.path)
+        if item then
+            b:AddToSlot(item, slot, w.data, true)
+            n = n + 1
+        else
+            log("inventarie: snabbfältets %s finns inte", w.path)
+        end
+    end
+    log("inventarie: eget snabbfält, %d platser (hade %d)", n, #old)
+end
+
+-- After what is worn is back on: the game binds new things to the bar by itself.
+local function barTick()
+    if not pendingBar or pendingEquip or os.clock() < pendingBar.at then return end
+    local lines = pendingBar.lines
+    pendingBar = nil
+    local ok, err = pcall(setBar, lines)
+    barKept = not ok and lines or nil
+    if not ok then log("inventarie: snabbfältet gick inte att lägga tillbaka: %s", tostring(err)) end
+end
+
 local SURV = "/Script/Voyage.VoyageSurvivalComponent"
 local HEALTH, ELECTRICITY = 8, 0
 
@@ -188,6 +267,7 @@ local function fingerprint()
     pcall(function()
         parts[#parts + 1] = string.format("%.0f", localPC().Pawn.PlayerModuleComponent:GetResourceAmount(ELECTRICITY) / 25)
     end)
+    pcall(function() parts[#parts + 1] = table.concat(barLines(), ";") end)
     return table.concat(parts, "|")
 end
 
@@ -223,6 +303,8 @@ local function save(path, extra)
     local lines, unreadable = snapshot()
     -- A partial file would lose the rest of the guest's things next time.
     if unreadable > 0 then return end
+    local okB, bar = pcall(barLines)
+    for _, line in ipairs(okB and bar or {}) do lines[#lines + 1] = line end
     lastPrint, lastFull, lastPath = okF and fp or nil, os.time(), path
     if type(extra) == "function" then extra = extra() end
     if extra then table.insert(lines, 1, extra) end
@@ -256,17 +338,7 @@ local function itemCount()
     return n
 end
 
-local function loadItem(path)
-    local item = StaticFindObject(path)
-    if not (item and item:IsValid()) then
-        pcall(LoadAsset, path:match("^(.-)%.") or path)
-        item = StaticFindObject(path)
-    end
-    return item and item:IsValid() and item or nil
-end
-
 local pendingWorn  -- worn items laid down at restore, waiting for their state
-local pendingEquip -- worn items put in the backpack at restore, waiting to be moved to their slot
 
 local function equipTick()
     if not pendingEquip or os.clock() < pendingEquip.at then return end
@@ -317,9 +389,11 @@ local function restore(path, clear)
     -- 2026-11), and laid on the ground behind the loading view worn things were
     -- lost (player report 2026-12-06). They go into the backpack, and the game's
     -- own TransferSlot moves them to their slot a moment later (equipTick).
-    local lines, packedAt, wornLines = {}, {}, {}
+    local lines, packedAt, wornLines, bar = {}, {}, {}, {}
     for line in f:lines() do
-        if line:match("^EquipmentComponent|") or line:match("^WeaponHolsterComponent|") then
+        if line:match("^#falt|") then
+            bar[#bar + 1] = line
+        elseif line:match("^EquipmentComponent|") or line:match("^WeaponHolsterComponent|") then
             wornLines[#wornLines + 1] = line
         else
             lines[#lines + 1] = line
@@ -389,6 +463,8 @@ local function restore(path, clear)
         end
     end
     f:close()
+    barKept = nil
+    if #bar > 0 then pendingBar = { at = os.clock() + BAR_WAIT, lines = bar } end
     -- A full backpack: laid down as before rather than lost.
     for li, p in pairs(packedAt) do
         if packFailed[li] then log("inventarie: ryggsäcken tog inte %s, läggs på marken", p.comp) addWorn(p.orig) end
@@ -432,9 +508,17 @@ local function giveStart(path)
     if f then
         for line in f:lines() do
             if line == "#start" then startGiven = true end
-            has[#has + 1] = line
+            if not line:find("^#falt|") then has[#has + 1] = line end
         end
         f:close()
+    end
+    -- Never here before: the game's own bar for a new player, not the host's.
+    if #has == 0 and not pendingBar then
+        local lines = {}
+        localPC():GetWorld().AuthorityGameMode.InitialActionBars:ForEach(function(k, v)
+            lines[#lines + 1] = string.format("#falt|%d|%s|1|1|31", k:get(), pathOf(v:get()))
+        end)
+        pendingBar = { at = os.clock() + BAR_WAIT, lines = lines }
     end
     if startGiven then return end
     local pack
@@ -578,6 +662,7 @@ function M.tick(now)
     if not okW then pendingWorn = nil log("inventarie: tillstånd på marken: %s", tostring(errW)) end
     local okE, errE = pcall(equipTick)
     if not okE then log("inventarie: ta på igen: %s", tostring(errE)) end
+    barTick()
     local p = localPC().Pawn
     if not (p and p:IsValid()) then return end
     -- In a vehicle (gyro, boat wheel, drone) the pawn is the vehicle: its empty
@@ -628,6 +713,6 @@ function M.tick(now)
 end
 
 -- A new world load starts over.
-function M.reset() restored, hostSeen, pendingWorn, pendingEquip, backedUp = false, nil, nil, nil, {} end
+function M.reset() restored, hostSeen, pendingWorn, pendingEquip, backedUp, pendingBar, barKept = false, nil, nil, nil, {}, nil, nil end
 
 return M

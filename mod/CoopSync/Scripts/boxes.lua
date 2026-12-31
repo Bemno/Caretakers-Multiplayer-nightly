@@ -511,9 +511,54 @@ local function lootOf(owner)
     return ok and v == true
 end
 
+-- Name, colour and icons a player gave the box (report 20261230-175021-f2ec: only seen
+-- after joining again). Either side's change goes over; the host answers with what its box
+-- has now, and until then the guest sends again.
+local LOOK_EVERY = 1
+local function lookOf(inv)
+    local c = inv.Color
+    return string.format("%.4f,%.4f,%.4f,%.4f,%d,%d,", c.R, c.G, c.B, c.A, inv.PrimaryIconIndex, inv.SecondaryIconIndex)
+        .. inv.Name:ToString():gsub("[%%|\r\n]", function(ch) return string.format("%%%02X", ch:byte()) end)
+end
+
+local function setLook(inv, look)
+    local r, g, b, a, one, two, name = look:match("^([^,]+),([^,]+),([^,]+),([^,]+),(%-?%d+),(%-?%d+),(.*)$")
+    if not name or look == lookOf(inv) then return false end
+    local now_ = { lookOf(inv):match("^([^,]+,[^,]+,[^,]+,[^,]+),(%-?%d+),(%-?%d+),(.*)$") }
+    if now_[1] ~= table.concat({ r, g, b, a }, ",") then
+        inv:SetInventoryColor({ R = tonumber(r), G = tonumber(g), B = tonumber(b), A = tonumber(a) })
+    end
+    if now_[2] ~= one then inv:SetPrimaryIconIndex(math.tointeger(tonumber(one))) end
+    if now_[3] ~= two then inv:SetSecondaryIconIndex(math.tointeger(tonumber(two))) end
+    if now_[4] ~= name then
+        inv:SetInventoryName(FText((name:gsub("%%(%x%x)", function(h) return string.char(tonumber(h, 16)) end))))
+    end
+    return true
+end
+
+local function sendLook(id, k) net.send("boxlook", props.wire(id), k.look) end
+
+local function watchLook(id, inv, k)
+    if now() - (k.lookAt or -100) < LOOK_EVERY then return end
+    k.lookAt = now()
+    local look = lookOf(inv)
+    if k.look and look ~= k.look and not k.asking then
+        k.look = look
+        if not isHost then k.lookOut = now() end
+        sendLook(id, k)
+        log("lådor: %s har nytt namn, färg eller ikon, skickat", id)
+    elseif k.lookOut and now() - k.lookOut > ASK_AGAIN then
+        k.lookOut = now()
+        sendLook(id, k)
+    end
+    k.look = look
+end
+
 local function sendFull(id, inv, k)
     note(k, inv, true)
     sendContents(id, k)
+    k.look = lookOf(inv)
+    sendLook(id, k)
 end
 
 local function watch(id, inv, owner)
@@ -534,6 +579,7 @@ local function watch(id, inv, owner)
         k.closed = closed
         net.send("boxlid", props.wire(id), closed and 1 or 0)
     end
+    watchLook(id, inv, k)
     if (k.asking or k.out) and now() - k.asked > ASK_AGAIN then askAgain(id, k) end
     if k.asking then return end
     if fingerprint(inv) == k.fp then
@@ -634,7 +680,7 @@ end
 
 function M.handle(msg)
     local kind = msg[1]
-    if kind ~= "boxs" and kind ~= "boxd" and kind ~= "boxq" and kind ~= "boxlid" and kind ~= "boxp" then return false end
+    if kind ~= "boxs" and kind ~= "boxd" and kind ~= "boxq" and kind ~= "boxlid" and kind ~= "boxp" and kind ~= "boxlook" then return false end
     local id = msg[3]
     if kind == "boxp" then
         if not id or not tonumber(msg[5]) then return true end
@@ -659,6 +705,11 @@ function M.handle(msg)
         local closed = msg[4] == "1"
         k.closed = closed
         setLid(owner, closed)
+    elseif kind == "boxlook" then
+        k.lookOut = nil
+        if setLook(inv, msg[4] or "") then log("lådor: %s fick den andras namn, färg eller ikon", localId) end
+        k.look = lookOf(inv)
+        if isHost then sendLook(localId, k) end
     elseif kind == "boxq" and isHost then
         sendFull(localId, inv, k)
     elseif kind == "boxd" and isHost then
