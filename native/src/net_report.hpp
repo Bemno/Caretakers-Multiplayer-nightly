@@ -288,7 +288,7 @@ namespace coopsync::net
                 }
                 const auto yes = [](const json& i) { return i.value("crashed", false) ? "yes" : "no"; };
                 const auto said = scrub(strip(text), names);
-                auto content = "**Bug report " + id + "** (" + which + ", crash: " + yes(info) + ")\n" + scrub(header, names) + " net=" + net + " "
+                auto content = "**Bug report " + id + "** (" + which + ", crash: " + yes(info) + ")\n" + scrub(header, names) + " net=" + net + " part=dll "
                     + environment(m_p) + " " + platform() + " " + gamepads() + "\n> " + (said.empty() ? "(no text)" : said);
                 if (!prev.empty())
                 {

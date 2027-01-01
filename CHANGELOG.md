@@ -1,13 +1,14 @@
 # Changelog
 
-## 0.3.00-n9 — 2026-12-31
+## 0.3.00-n10 — 2027-01-01
 
-Fixes two ways a save could be overwritten, and brings an optional new network part to try.
+The network part now runs inside the game instead of in coopnet.exe. Please help us test it!
 
-- Leaving co-op while another program (antivirus, cloud sync) holds a save file no longer stops the cleanup halfway. Before, the next start could overwrite newer singleplayer saves.
-- Singleplayer saves made after a crash in multiplayer are left alone at the next start.
-- Two games on the same computer: the second one's menu now shows the worlds the first one is playing. Their slots looked free, and a new world there could overwrite them.
-- New, off by default: the network part can run inside the game instead of in coopnet.exe. To try it, put a file named coopnet_val.txt with the text dll in the CoopSync mod folder; delete the file to go back. It works together with players who use coopnet.exe. Not tested yet over Steam between two players or on Linux, so please report how it goes.
+- On by default in nightlies. Stable versions still use coopnet.exe, and you can play with someone who uses it.
+- Tested on our bench, but not yet over Steam between two players or on Linux. Please tell us how it goes, also when it works.
+- Problems? Put a file named coopnet_val.txt with the text exe in the CoopSync mod folder and restart the game to go back to coopnet.exe. Then send a report: Esc > Report a multiplayer bug.
+- The last step of updating from the menu is not tested in a real game with the new network part. If the next update does not install, download the installer from the release page and run it by hand.
+- Bug reports now show which network part was in use.
 
 ## 0.2.99 — 2026-12-28
 

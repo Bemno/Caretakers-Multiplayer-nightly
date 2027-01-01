@@ -509,7 +509,7 @@ class Sender:
             data, dropped = build_zip(src, names, with_dumps=dumps)
             role = (re.search(r"role=(\w+)", header) or [None, self.paths.io_name])[1]
             content = (f"**Bug report {rid}** ({which}, crash: {'yes' if info.get('crashed') else 'no'})\n"
-                       f"{scrub(header, names)} net={self.transport()} {environment(self.paths)} {platform()} {gamepads()}\n> {scrub(text.strip(), names) or '(no text)'}")
+                       f"{scrub(header, names)} net={self.transport()} part=exe {environment(self.paths)} {platform()} {gamepads()}\n> {scrub(text.strip(), names) or '(no text)'}")
             if prev:
                 runs = ", ".join(f"{'prev' if d == self.paths.last_dir else 'prev' + d[-1]}/ (crash: {'yes' if old.get('crashed') else 'no'})" for d, old in prev)
                 content += f"\nPrevious run{'s' if len(prev) > 1 else ''} in {runs}"

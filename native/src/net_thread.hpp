@@ -186,6 +186,7 @@ namespace coopsync::net
         return fs::path{path}.parent_path().parent_path();
     }
     // dll or exe: -coopNet=<which> on the game's command line, then coopnet_val.txt in the mod folder.
+    // Without either a nightly runs the dll and a stable release the exe.
     inline bool chosen()
     {
         const std::wstring_view line = GetCommandLineW();
@@ -194,7 +195,8 @@ namespace coopsync::net
         // Its letters only: Windows' programs may add a byte order mark or write two bytes a letter.
         auto text = lower(read_or(mod_dir() / L"coopnet_val.txt", 16));
         std::erase_if(text, [](char c) { return c < 'a' || c > 'z'; });
-        return text == "dll";
+        if (text == "dll" || text == "exe") return text == "dll";
+        return is_nightly(parse_version(release_version(mod_dir())));
     }
     // Before the title screen: Continue must not offer a world a crash left among the game's saves.
     inline void loaded()
