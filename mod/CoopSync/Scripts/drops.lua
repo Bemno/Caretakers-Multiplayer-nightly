@@ -352,6 +352,35 @@ local function releaseMachineOutput()
     following[#following + 1] = { comp = root, id = m.id, untilT = now() + FOLLOW_SECONDS, still = 0 }
 end
 
+-- The other player's frozen drop on a boat this game moves, fastened once it is whole.
+-- Fastened in the tick it was made, every pile of more than one came loose again as its
+-- count was filled in and stood frozen with full collision: a wall the boat stopped against
+-- or was pressed under by (reports 20270102-072416-b743, -073157-2234, frystslapp.lua).
+local frozenLate = {}       -- { path, at, boat, rel, loc }
+local function fastenFrozen()
+    for i = #frozenLate, 1, -1 do
+        local w = frozenLate[i]
+        if now() - w.at >= MACHINE_GAP then
+            table.remove(frozenLate, i)
+            local a = StaticFindObject(w.path)
+            local root = a and a:IsValid() and a.RootComponent
+            if root and root:IsValid() then
+                a:SetActorEnableCollision(true)
+                local pa, moved = root:GetAttachParent(), false
+                props.eachPeerMoved(function(o) moved = moved or o:GetAddress() == a:GetAddress() end)
+                if not (moved or pa and pa:IsValid() or root:IsSimulatingPhysics(FName("None"))) then
+                    local l = w.loc
+                    if w.boat and w.boat:IsValid() then
+                        l = StaticFindObject("/Script/Engine.Default__KismetMathLibrary"):TransformLocation(w.boat:GetTransform(), w.rel)
+                        a:K2_SetActorLocation(l, false, {}, true)
+                    end
+                    props.weldOnBoat(root, l)
+                end
+            end
+        end
+    end
+end
+
 -- A pile of materials lies in both games, and either player's fabricator takes from it.
 -- Only the whole pile going was sent: with 2 of 5 used, the other game still had all 5.
 local piles = {}            -- { actor, item, id, n }
@@ -547,7 +576,15 @@ local function claimForPeer(actor, item, loc)
                 -- The game freezes a drop on a boat and welds it where it lies; spawned
                 -- with physics on the boat this game drives, several dropped at one spot
                 -- burst apart and rolled the boat (2026-11-19, also 0.2.6). Welded here too.
-                props.weldOnBoat(actor.RootComponent, p.loc)
+                pcall(function() root:SetSimulatePhysics(false) end)
+                actor:SetActorEnableCollision(false)
+                local b, rel = p.boat, p.rel
+                if not b then
+                    b = props.boatAt(p.loc)
+                    rel = StaticFindObject("/Script/Engine.Default__KismetMathLibrary"):InverseTransformLocation(b:GetTransform(), p.loc)
+                end
+                queued = true
+                frozenLate[#frozenLate + 1] = { path = pathOf(actor), at = now(), boat = b, rel = rel, loc = p.loc }
             elseif props.onBoat(p.loc) and props.ownsPhysicsAt(p.loc) then
                 pcall(function() root:SetSimulatePhysics(true) end)
                 props.watch(p.peerId, root)
@@ -944,6 +981,8 @@ function M.tick()
     if not okGr then log("släpp-fel (kvarnspärr): %s", tostring(errGr)) end
     local okP, errP = pcall(watchPiles)
     if not okP then log("släpp-fel (hög): %s", tostring(errP)) end
+    local okZ, errZ = pcall(fastenFrozen)
+    if not okZ then log("släpp-fel (frysta): %s", tostring(errZ)) end
     local okW, errW = pcall(clearWorldLoot)
     if not okW then log("släpp-fel (värld): %s", tostring(errW)) end
     local okO, errO = pcall(putDownOrphans)
@@ -1010,7 +1049,7 @@ end
 function M.reset()
     loaded, held = false, false
     worldSince, lastCrafting, lastMachineDrop = nil, -100, -100
-    queue, pendingPeer, following, waiting, machineQueue, worldLate = {}, {}, {}, {}, {}, {}
+    queue, pendingPeer, following, waiting, machineQueue, worldLate, frozenLate = {}, {}, {}, {}, {}, {}, {}
     piles, nextPile = {}, 1
     guarded, M.worldCopies, unsent = {}, {}, {}
 end

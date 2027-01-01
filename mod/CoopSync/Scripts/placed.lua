@@ -71,6 +71,8 @@ local CFG = {
     RECORD_WAIT = 120,
     REACH = 3000,       -- cm from this player: farther, it is no thing this player placed
     CHECK = 1.0,        -- s between two reads of the own things for a newer state
+    BACK_REACH = 15000, -- cm from this player: nearer, a copy that streamed out is made again
+    BACK_WAIT = 10,     -- s between two makings of such a copy
     RETRY = 1.0,        -- s between two tries of a copy whose parent or ends are not here yet
     SAY_WAIT = 30,      -- s a copy waits before the log says what for (it keeps waiting)
     MAX_HEX = 60000,    -- characters of a record on the wire: one line is one UDP datagram on the LAN (64 KiB)
@@ -78,6 +80,7 @@ local CFG = {
     PERSIST = "VoyagePersistentActorComponent",
     PERSIST_PATH = "/Script/Voyage.VoyagePersistentActorComponent",
     MODULE_PATH = "/Script/Voyage.VoyageModuleComponent",
+    MOUNTED_PATH = "/Script/Voyage.VoyageMountedCable",
     END_REACH = 100,    -- cm from where the record has an end to its socket (8 cm read live)
     SOCKET = "ModuleSocketComponent",
     SOCKET_PATH = "/Script/Voyage.ModuleSocketComponent",
@@ -237,14 +240,33 @@ local function idOf(pc)
     return id
 end
 
-local function near(actor)
+local function pawnAt()
     local pc = localPC()
     local p = pc and pc.Pawn
-    if not (p and p:IsValid()) then return false end
-    local a, b = actor:K2_GetActorLocation(), p:K2_GetActorLocation()
-    local dx, dy, dz = a.X - b.X, a.Y - b.Y, a.Z - b.Z
-    return dx * dx + dy * dy + dz * dz <= CFG.REACH * CFG.REACH
+    if not (p and p:IsValid()) then return nil end
+    local l = p:K2_GetActorLocation()
+    return { X = l.X, Y = l.Y, Z = l.Z }
 end
+
+local function within(a, b, reach)
+    if not (a and b) then return false end
+    reach = reach or CFG.REACH
+    local dx, dy, dz = a.X - b.X, a.Y - b.Y, a.Z - b.Z
+    return dx * dx + dy * dy + dz * dz <= reach * reach
+end
+
+-- A long mounted cable lies where it starts, out of reach of the player who stands at its
+-- other end (report 20270101-115322-7bfb): one of its ends within reach is enough.
+local function endNear(bytes, ...)
+    for _, e in ipairs(ends(bytes)) do
+        local x, y, z = string.unpack("<ddd", bytes, e.worldAt)
+        for i = 1, select("#", ...) do
+            if within({ X = x, Y = y, Z = z }, (select(i, ...))) then return true end
+        end
+    end
+    return false
+end
+M.endNear = endNear
 
 -- The record as the game would save it, or nil and why.
 local function record(ps, pc)
@@ -341,7 +363,8 @@ local function send(id, e, bytes, actor)
     local endsT = endsText(bytes)
     local ms = (now() - t0) * 1000
     e.sent, e.at = bytes, now()
-    local wire = props.wire(tostring(id))
+    local wire = e.wire or props.wire(tostring(id))
+    e.wire = wire
     net.send("plc", wire, e.path, pref, part, fmt(l.X), fmt(l.Y), fmt(l.Z),
         fmt(r.Pitch), fmt(r.Yaw), fmt(r.Roll), endsT, text, tostring(id))
     if log.debugOn then
@@ -349,6 +372,7 @@ local function send(id, e, bytes, actor)
     end
 end
 
+local STREAMED_OUT = 3
 local function ended(localId, reason)
     local e = own[localId]
     local c = copies[localId]
@@ -358,9 +382,17 @@ local function ended(localId, reason)
     taken[localId] = nil
     local entry = e or c
     if entry then native.release(entry.h) end
+    -- A guest's copy is in no save, so the game does not bring it back with the area.
+    if c and c.msg and not wasTaken and reason == STREAMED_OUT then
+        waiting[c.wire] = { msg = c.msg, at = now(), back = c.at, again = now() + CFG.BACK_WAIT }
+        log.debug("placed: copy of %s streamed out, made again when the player is back", c.wire)
+        return
+    end
     -- Destroyed: taken away (not streamed out). A copy taken here goes too.
     if reason ~= 0 or wasTaken or not entry then return end
-    local wire = c and c.wire or props.wire(localId)
+    -- The name it went out under: props.lua has freed the id by now, and without its "h"/"g"
+    -- the other game found no copy to take away (bench 2027-01-01, langkabel.lua).
+    local wire = entry.wire or props.wire(localId)
     net.send("plcx", wire)
     log.debug("placed: %s %s taken away here, sent", entry.cls or "?", wire)
 end
@@ -395,7 +427,9 @@ local function look(q, ps, t)
             once("skip" .. cls, "placed: %s left to the module of %s", cls, why)
             return true
         end
-        if not near(actor) then
+        q.near = within(actor:K2_GetActorLocation(), pawnAt())
+        local c = const(CFG.MOUNTED_PATH)
+        if not q.near and not (c and c:IsValid() and actor:IsA(c)) then
             once("far" .. cls, "placed: new %s %s is farther than %d cm, not sent", cls, key, CFG.REACH)
             return true
         end
@@ -412,6 +446,15 @@ local function look(q, ps, t)
     if q.norec and log.debugOn then
         log.debug("placed: %s %s has its record after %.1f s", cls, key, t - q.norec)
         q.norec = nil
+    end
+    if not q.near then
+        if not endNear(bytes, q.from, pawnAt()) then
+            if t - q.at <= CFG.WAIT then return false end
+            once("far" .. key, "placed: new %s %s has no end within %d cm, not sent", cls, key, CFG.REACH)
+            return true
+        end
+        q.near = true
+        log.debug("placed: %s %s starts farther than %d cm away, an end is within it", cls, key, CFG.REACH)
     end
     -- Still being built: wait until it stays the same.
     if bytes ~= q.last then
@@ -451,9 +494,14 @@ local function retry(t)
     lastRetry = t
     local list = waiting
     waiting = {}
-    for _, w in pairs(list) do
-        local ok, err = pcall(onPlaced, w.msg, w)
-        if not ok then log.error("placed: %s", tostring(err)) end
+    local me = pawnAt()
+    for wire, w in pairs(list) do
+        if w.back and (t < w.again or not within(me, w.back, CFG.BACK_REACH)) then
+            waiting[wire] = w
+        else
+            local ok, err = pcall(onPlaced, w.msg, w)
+            if not ok then log.error("placed: %s", tostring(err)) end
+        end
     end
 end
 
@@ -473,9 +521,11 @@ function M.tick()
         if not base then once("nobase", "placed: the save's largest runtime id is not known, nothing is sent") end
     end
     local t = now()
+    local from
     for _, pc in ipairs(native.made(follower)) do
         local h = native.keep(pc)
-        if h then queue[#queue + 1] = { h = h, at = t } end
+        from = from or pawnAt()
+        if h then queue[#queue + 1] = { h = h, at = t, from = from } end
     end
     local looked, i = 0, 1
     while i <= #queue and looked < CFG.NEW do
@@ -641,6 +691,7 @@ onPlaced = function(msg, w)
     local wire, path, pref, part = msg[3], msg[4], msg[5], msg[6]
     local endsT, text, raw = msg[13], msg[14], msg[15]
     if not (wire and path and pref and part and endsT and text) then return end
+    if not w then waiting[wire] = nil end
     if not on() then
         once("offrx", "placed: a placed %s came, but the DLL has no save record calls", path)
         return
@@ -675,6 +726,17 @@ onPlaced = function(msg, w)
     end
     local mine, missing = ownEnds(bytes, endsT)
     if not mine then return wait(msg, w, "its end " .. tostring(missing)) end
+    -- The host's copy is in its save and came back with its area as a new object: a second
+    -- cable would be made beside it.
+    if not byWire[wire] and props.isCopyOf(wire) then
+        local back = props.findById(wire)
+        local owner = back and back:IsValid() and back:GetOwner()
+        local id = owner and owner:IsValid() and idOf(back)
+        if id then
+            local key = tostring(id)
+            copies[key], byWire[wire] = { h = native.keep(back), wire = wire, cls = path }, key
+        end
+    end
     -- A newer state: the copy is made anew from it.
     if dropCopy(wire) then log.debug("placed: %s %s changed in player %s's game, made anew", path, wire, tostring(msg.from)) end
     local rel = {
@@ -692,6 +754,10 @@ onPlaced = function(msg, w)
     props.alias(wire, key, pc)
     if not props.isHost then persist.keepOut(actor) end
     local e = { h = native.keep(pc), wire = wire, cls = path }
+    if not props.isHost then
+        local l = actor:K2_GetActorLocation()
+        e.msg, e.at = msg, { X = l.X, Y = l.Y, Z = l.Z }
+    end
     copies[key], byWire[wire] = e, key
     e.tag = watch(actor, key)
     log.debug("placed: %s %s from player %s made here as %s in %.1f ms", path, wire, tostring(msg.from), key, ms)

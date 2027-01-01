@@ -3,7 +3,9 @@
 -- whatever else a level actor with a VoyagePersistentRuntimeActorComponent
 -- brings. The level actor (the builder) is the same in every game, the thing
 -- it makes is not: each game makes its own the first time the place loads
--- there, with a save id of its own, and the builder keeps that id (SpawnedId).
+-- there, with a save id of its own, and the builder keeps the thing's
+-- PersistentUniqueIdRuntime (SpawnedId). Not PersistentUniqueId: the mod compared
+-- with that one until 2027-01-01 and never named a cable (byggarid.lua).
 --
 -- The mod took such a cable for one its player had laid (no points and no
 -- socket numbers of a save on it, power.lua NP.ofSave) and sent it: two
@@ -31,7 +33,11 @@ M.SHORT = "VoyagePersistentRuntimeActorComponent"
 -- player lays a cable every few seconds at most.
 M.RESCAN = 2
 
-local names = {}        -- this game's save id of the thing (text) -> its name
+local names = {}        -- this game's runtime id of the thing (text) -> its name
+local made = {}         -- name -> path of the cable
+local taken = {}        -- name -> runtime id of the copy that stands for the cable now
+local missedAt = {}     -- name -> when no cable was found for it
+local goneSince = {}    -- builder's path -> first asked for without its cable
 local watch             -- nil: not asked for yet; false: the DLL has none
 local scanAt = -1e9
 local failed = false
@@ -96,20 +102,86 @@ function M.pump(t)
     if watch then native.changed(watch, function(comp) heard(comp) end) end
 end
 
--- The name of the thing with this save id here, or nil when no builder made it.
-function M.nameOf(raw, t)
-    local n = names[raw]
-    if n or watch ~= false or not t then return n end
-    if t >= scanAt and t - scanAt < M.RESCAN then return nil end
-    M.scan(t)
-    return names[raw]
+local function runtimeId(pc)
+    local id = pc and pc:IsValid() and pc.PersistentUniqueIdRuntime
+    return math.type(id) == "integer" and id ~= 0 and id or nil
+end
+
+local function persistOf(actor)
+    return actor:GetComponentByClass(StaticFindObject("/Script/Voyage.VoyagePersistentActorComponent"))
+end
+
+-- The name of this cable (pc: its save component), or nil when no builder made it.
+-- Only cables: power.lua is the one that finds the thing by its name again.
+function M.nameOf(pc, actor, t)
+    local id = runtimeId(pc)
+    local raw = id and tostring(id)
+    local n = raw and names[raw]
+    if raw and not n and watch == false and t and not (t >= scanAt and t - scanAt < M.RESCAN) then
+        M.scan(t)
+        n = names[raw]
+    end
+    if not n or not actor:IsA("/Script/Voyage.ModulesConnectCable") then return nil end
+    made[n] = actor:GetFullName():match("%S+%s+(%S+)")
+    return n
+end
+
+-- A cable nobody knew until now: the builders are walked before it is asked for.
+function M.ask(actor)
+    M.scan()
+    return M.nameOf(persistOf(actor), actor)
+end
+
+local function spawnedBy(builder)
+    local comp = builder and builder:IsValid() and builder:GetComponentByClass(StaticFindObject(M.CLASS))
+    local id = comp and comp:IsValid() and comp.SpawnedId
+    return math.type(id) == "integer" and id ~= 0 and id or nil
+end
+
+-- This cable was made here in place of the one with this name (power.lua spawnCopy).
+function M.take(name, actor)
+    local id = runtimeId(persistOf(actor))
+    if not id then return end
+    names[tostring(id)], taken[name] = name, id
+    made[name], missedAt[name] = actor:GetFullName():match("%S+%s+(%S+)"), nil
+end
+
+-- Asked after find() gave nothing: has this builder made its cable here, so that it
+-- is removed and not just waiting to load? The builder must have stood here a while.
+M.SETTLE = 5
+function M.gone(builder)
+    if not spawnedBy(builder) then return false end
+    local path = builder:GetFullName():match("%S+%s+(%S+)")
+    local t = os.clock()
+    if not goneSince[path] or t - goneSince[path] > 60 then goneSince[path] = t end
+    return t - goneSince[path] >= M.SETTLE
+end
+
+-- The cable with this name here, made by this builder or standing in for it.
+function M.find(name, builder, t)
+    local id = taken[name] or spawnedBy(builder)
+    if not id then return nil end
+    local a = made[name] and StaticFindObject(made[name])
+    if a and a:IsValid() and runtimeId(persistOf(a)) == id then return a end
+    made[name] = nil
+    if missedAt[name] and t >= missedAt[name] and t - missedAt[name] < M.RESCAN then return nil end
+    for _, c in ipairs(native.all("ModulesConnectCable", native.LIVE_BANNED) or {}) do
+        local ok, hit = pcall(function() return c:IsValid() and runtimeId(persistOf(c)) == id end)
+        if ok and hit then
+            made[name], missedAt[name] = c:GetFullName():match("%S+%s+(%S+)"), nil
+            return c
+        end
+    end
+    missedAt[name] = t
+    return nil
 end
 
 -- props.lua, after it forgot its names for a joiner: id, name of each.
 function M.each() return pairs(names) end
 
 function M.reset()
-    names, watch, scanAt, failed = {}, nil, -1e9, false
+    taken, goneSince = {}, {}
+    names, made, missedAt, watch, scanAt, failed = {}, {}, {}, nil, -1e9, false
 end
 
 return M

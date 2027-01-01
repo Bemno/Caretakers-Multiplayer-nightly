@@ -41,8 +41,8 @@ local function keyOf(actor)
         if id and id ~= 0 then
             -- Made by a level actor (BP_CableBuilder): each game makes its own with a
             -- save id of its own, named by the builder (levelmade.lua).
-            local okL, ln = pcall(require("levelmade").nameOf, tostring(id), now())
-            if okL and ln then return ln end
+            local okL, ln = pcall(require("levelmade").nameOf, pc, actor, now())
+            if okL and ln then props.levelName[tostring(id)] = ln return ln end
             return "i" .. props.wire(tostring(id))
         end
     end
@@ -93,13 +93,7 @@ local function resolve(key)
         if a and a:IsValid() then return a end
         return nil
     elseif kind == "L" then
-        local b = findStable(rest)
-        local comp = b and b:IsValid() and b:GetComponentByClass(StaticFindObject(require("levelmade").CLASS))
-        local id = comp and comp:IsValid() and comp.SpawnedId
-        if math.type(id) ~= "integer" or id == 0 then return nil end
-        local pc = props.findById(tostring(id))
-        local owner = pc and pc:GetOwner()
-        return (owner and owner:IsValid()) and owner or nil
+        return (require("levelmade").find(key, findStable(rest), now()))
     end
     local pc = props.findById(rest)
     local owner = pc and pc:GetOwner()
@@ -927,6 +921,16 @@ local function pollCables()
                 if returned[key] then
                     if returned[key] > now() then prev = st else returned[key] = nil prev = prev or st end
                 end
+                -- The cable can stand here before its builder was heard of.
+                if not first and not prev and kind == "i" then
+                    local okN, name = pcall(require("levelmade").ask, c)
+                    if okN and name then
+                        states[key] = nil
+                        key, kind = name, "L"
+                        states[key] = st
+                        prev = cableStates[key]
+                    end
+                end
                 if not first and not prev and kind == "L" then
                     settling[key] = { untilT = now() + SETTLE_SECONDS, from = st }
                     log("kabel %s: gjord av nivån (%s), varje spels egen, skickas inte", key, st)
@@ -1674,6 +1678,12 @@ props_goneHook = function(owner, id)
     local localId = pc and pc:IsValid() and tostring(pc.PersistentUniqueId)
     if localId and copies[localId] then return false end
     if localId then props.suppressGone(localId) end
+    -- Each game's own, made by the level: the other player got theirs back already.
+    if id:byte(1) == 76 then
+        owner:K2_DestroyActor()
+        log("kabel %s: nivåns, borttagen hos den andra, tas bort här", id)
+        return true
+    end
     giveAway(owner, "i" .. id)
     return true
 end
@@ -1923,6 +1933,14 @@ local function applyCable(cable, key, sockA, sockB, class, maxLen, len)
             cable:K2_DestroyActor()
             log("kabel %s: urkopplad hos den andra, %s borttagen", key, copies[tostring(localId)] and "kopian" or "vår kabel")
             if sockA ~= "-" or sockB ~= "-" then spawnCopy(key, class or pathOf(cable:GetClass()), sockA, sockB, maxLen, len) end
+        elseif key:byte(1) == 76 then
+            -- The level's: both games have their own, so only the ends come out here.
+            -- Reeled in by the other, it goes with their "gone".
+            for _, conn in ipairs({ cable.ConnectorMeshA, cable.ConnectorMeshB }) do
+                local s = cable:GetSocket(conn)
+                if s and s:IsValid() then s:BreakConnection(nil) end
+            end
+            log("kabel %s: nivåns, urkopplad hos den andra, urkopplad här också", key)
         else
             -- Our own cable, unplugged by them through their copy (which the
             -- game removes at once). Its removal here is sent: a copy knocked
@@ -2278,6 +2296,7 @@ local function handleDir(msg)
     log("kabel %s: riktning %d,%d från den andra", key, da, db)
 end
 
+M.levelWait = {}             -- key -> true: said that it waits
 local deferred = {}          -- key -> cable message held until the world has loaded
 -- key -> { msg, at }: the newest message for a cable whose copies hit the
 -- limit. Plugged and unplugged four times in 8 s, the guest's last plug never
@@ -2334,7 +2353,13 @@ local function handleCable(msg)
     missingSince[key] = nil
     local cable = resolve(key)
     if cable then deferred[key] = nil applyCable(cable, key, sockA, sockB, class, maxLen, len) return end
-    if key:sub(1, 1) ~= "i" then log("kabel %s finns inte här", key) return end
+    if key:byte(1) == 76 and not require("levelmade").gone(findStable(key:sub(2))) then
+        -- Its level, or the cable itself, is not loaded here yet: it comes with it.
+        if not M.levelWait[key] then M.levelWait[key] = true log("kabel %s: nivåns, inte inladdad här, väntar", key) end
+        deferred[key] = msg
+        return
+    end
+    if key:sub(1, 1) ~= "i" and key:byte(1) ~= 76 then log("kabel %s finns inte här", key) return end
     if sockA == "-" and sockB == "-" then return end
     -- Right after loading, the cable may be in a part of the world that has not
     -- streamed in yet; a copy now would sit next to the real one. When every
@@ -2396,7 +2421,12 @@ local function adoptPending()
                     end
                 end
                 M.copyOf[p.key] = { id = tostring(id), path = pathOf(c) }
-                props.alias(p.key:sub(2), tostring(id), pc)
+                if p.key:byte(1) == 76 then
+                    require("levelmade").take(p.key, c)
+                    props.levelName[tostring(id)] = p.key
+                else
+                    props.alias(p.key:sub(2), tostring(id), pc)
+                end
                 copies[tostring(id)] = true
             else
                 M.unsaved[p.key] = pathOf(c)
@@ -2432,7 +2462,7 @@ local function sendSnapshot()
     for _, c in ipairs(allCables()) do
         local okK, key = pcall(keyOf, c)
         local okA, a, b = pcall(plugsOf, c)
-        if okK and okA and key:sub(1, 1) == "i" then
+        if okK and okA and (key:sub(1, 1) == "i" or key:byte(1) == 76) then
             sendCable(key, c, a, b)
             sendDir(c, key, a, b)
             cablesSent = cablesSent + 1
@@ -2490,23 +2520,28 @@ function M.init(netModule, logFn, localPCFn, nowFn, propsModule, consoleFn, host
     net, log, localPC, now, props = netModule, logFn, localPCFn, nowFn, propsModule
     puppetOf = puppetFn
     props.goneHook = props_goneHook
+    props.levelFind = function(key)
+        local c = resolve(key)
+        return c and c:GetComponentByClass(StaticFindObject(PERSIST_CLASS))
+    end
     props.heldGoneHook = heldOver
     -- The cable went before our copy of it existed (the guest unplugged its
     -- charging cable, the game reeled it in at once): the copy then hung at
     -- the puppet in the host's game (2026-11-16).
     props.missingGoneHook = function(id)
-        limited["i" .. id] = nil
-        local path = M.unsaved["i" .. id]
+        local key = id:byte(1) == 76 and id or "i" .. id
+        limited[key], deferred[key] = nil, nil
+        local path = M.unsaved[key]
         local c = path and StaticFindObject(path)
-        M.unsaved["i" .. id] = nil
+        M.unsaved[key] = nil
         if c and c:IsValid() then
-            follow["i" .. id] = nil
+            follow[key] = nil
             pcall(props.suppressGoneOf, c)
             pcall(function() c:K2_DestroyActor() end)
-            log("kabel i%s: borta hos den andra, kopian utan save-id borttagen", id)
+            log("kabel %s: borta hos den andra, kopian utan save-id borttagen", key)
             return
         end
-        goneEarly["i" .. id] = now()
+        goneEarly[key] = now()
     end
     isHost = hostRole
     console = consoleFn
@@ -2663,7 +2698,7 @@ local function sendShapes()
             local c = StaticFindObject(path)
             if not (c and c:IsValid()) or c.bMooringCable then return end
             local key = keyOf(c)
-            if key:sub(1, 1) ~= "i" or not sendsShape(isCopyOf(c)) then return end
+            if (key:sub(1, 1) ~= "i" and key:byte(1) ~= 76) or not sendsShape(isCopyOf(c)) then return end
             local a, b = plugsOf(c)
             if a == "-" or b == "-" then return end
             local pts = pointsOf(c)
@@ -3399,7 +3434,7 @@ function M.reset()
     for _, f in pairs(FLOW.forced) do if f.mounted then FLOW.hideMounted(f) end end
     FLOW.forced, FLOW.last, FLOW.miss = {}, -100, {}
     require("levelmade").reset()
-    M.seenKeys = {}
+    M.seenKeys, M.levelWait = {}, {}
     M.lost = {}
     M.jump.at, M.jump.untilT, M.jump.kept = nil, 0, {}
 end

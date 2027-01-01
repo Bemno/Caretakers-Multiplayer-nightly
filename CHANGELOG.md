@@ -1,14 +1,15 @@
 # Changelog
 
-## 0.3.00-n11 — 2027-01-01
+## 0.3.00-n12 — 2027-01-01
 
-An error in the built-in network part no longer has to end your game.
+A calmer boat, and cables that stay the same for both of you. Both players need this version.
 
-- The network part inside the game (main.dll) now skips most memory errors and keeps the session going. If there are many, it restarts itself without dropping the other player, and after three restarts coopnet.exe takes over.
-- If the network part is replaced in the middle of a session, the protection of your singleplayer saves is switched on again. Before, it stayed off for the rest of the session.
-- A broken zip file can no longer make the game use several GB of memory.
-- Bug reports show how many memory errors were skipped.
-- To go back to coopnet.exe, write `exe` in `CoopSync\coopnet_val.txt` and restart the game.
+- Egg sacks rising from the sea no longer lift or roll the boat while player 2 is the one steering it. This is the likely cause of the "flying ship" and of the boat going wild when anchoring.
+- Stacks the other player drops on the boat are now fastened properly. Before, they could stay behind as invisible brakes, so the boat jerked or lost its speed.
+- Cables that come ready wired at places on land are no longer doubled the first time you both go there. Unplugging, moving or taking one should now show for both.
+- Mounted cables up to the game's own 50 m now reach the other player, and removing a long one removes it for both.
+- Mounted cables and junction boxes the other player built still work after you have travelled far away and come back.
+- Tested on our bench, not yet by two players in a real game. If something looks wrong: Esc > Report a multiplayer bug.
 
 ## 0.2.99 — 2026-12-28
 

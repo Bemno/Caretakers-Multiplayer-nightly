@@ -414,6 +414,18 @@ local function sendSacks()
     if #parts > 0 then net.send("sackp", table.concat(parts, ";")) end
 end
 
+-- Without physics nothing pushes it, but it pushes: a sack rising under the boat this game
+-- moves lifted it 9 m with no throttle (report 20270102-074022-c19f, agglyft.lua). Query
+-- only: the boat goes through, aiming still finds it.
+local function pushNothing(a)
+    for _, e in ipairs(a:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.PrimitiveComponent")) or {}) do
+        pcall(function()
+            local c = e.get and e:get() or e
+            if c:GetCollisionEnabled() == 3 then c:SetCollisionEnabled(1) end
+        end)
+    end
+end
+
 local function receiveSacks(msg)
     for id, x, y, z in (msg[3] or ""):gmatch("([^:;]+):([%d%.%-]+):([%d%.%-]+):([%d%.%-]+)") do
         pcall(function()
@@ -429,6 +441,7 @@ local function receiveSacks(msg)
                 -- Junk that floats by itself, is held or carried is left alone.
                 if junk and (root:IsSimulatingPhysics(FName("None")) or alive.of(root:GetAttachParent())) then return end
                 root:SetSimulatePhysics(false)
+                if not junk then pushNothing(owner) end
                 root:K2_SetWorldLocation(to, false, {}, true)
                 sackFollow[id] = { comp = root, from = to, to = to, t0 = now(), span = SACK_SECONDS, junk = junk }
                 if not junk then log("%s %s följer värden", cls, id) end
@@ -552,13 +565,7 @@ local function makeBuoy(msg)
     pcall(function() a.CanSink = false end)
     stopAreas()
     a.RootComponent:SetSimulatePhysics(false)
-    -- Without physics nothing pushes it: the boat goes through, aiming still finds it.
-    for _, e in ipairs(a:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.PrimitiveComponent")) or {}) do
-        pcall(function()
-            local c = e.get and e:get() or e
-            if c:GetCollisionEnabled() == 3 then c:SetCollisionEnabled(1) end
-        end)
-    end
+    pushNothing(a)
     require("persist").keepOut(a)
     log("hav: värdens bojlåda %s gjord här som %s", w, tostring(mine))
 end

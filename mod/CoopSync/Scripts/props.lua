@@ -156,6 +156,10 @@ local DOOR_CLASS = "/Game/Blueprints/Modules/Utility/Door/BP_DoorBase.BP_DoorBas
 -- the scan below let it answer for that one (2026-11-15). Paired ids win.
 local aliased = native.heldMap()   -- peer id -> our component
 local pairedLocal = {}      -- our ids that are copies of a peer object
+M.levelName = {}            -- save id here -> the name of a level-made cable (levelmade.lua), set by power.lua
+M.localOf = {}              -- peer id -> the save id of our copy (200 locals is Lua's limit)
+M.backAt = {}               -- peer id -> when its copy was last looked for again
+M.BACK_EVERY = 3
 
 -- Things made during the session carry their maker on the wire: "h<id>" was
 -- made by the host, "g<id>" by the guest. Both games hand out the same new
@@ -228,7 +232,23 @@ local function sendLevels(comp, wiredId)
     if okL and lv then net.send("lvl", wiredId, lv) end
 end
 
+-- Streamed out and in again, our copy keeps its save id but is a new object: the switch,
+-- cables and removal of an extender the other player built no longer found it once this
+-- player had been far away (bench 2027-01-01, kabelresa.lua).
+function M.findBack(id)
+    local mine = M.localOf[id]
+    if not mine or ownNew[mine] or now() - (M.backAt[id] or -100) < M.BACK_EVERY then return nil end
+    M.backAt[id] = now()
+    local pc = findLocal(mine)
+    local owner = pc and pc:GetOwner()
+    if not (owner and owner:IsValid()) then return nil end
+    aliased[id] = pc
+    log("kopian av %s är inladdad igen (id %s)", id, mine)
+    return pc
+end
+
 local function findById(id)
+    if id:byte(1) == 76 then return M.levelFind and M.levelFind(id) or nil end
     -- Save ids are mostly large negative numbers.
     local tag, rest = id:match("^([hg])(%-?%d+)$")
     if tag then
@@ -245,10 +265,12 @@ local function findById(id)
         end
         local paired = aliased[id]
         if paired and paired:IsValid() then return paired end
-        return nil
+        return M.findBack(id)
     end
     local paired = aliased[id]
     if paired and paired:IsValid() then return paired end
+    local back = M.findBack(id)
+    if back then return back end
     if identNone[id] then return nil end
     -- Our copy of some other peer object that happens to carry this id. Checked
     -- before the index too: there the peer's pose for its own new item moved our
@@ -279,6 +301,7 @@ M.ZERO_BURST = 2
 local toPeer = {}
 local function wire(id)
     if toPeer[id] then return toPeer[id] end
+    if M.levelName[id] then return M.levelName[id] end
     if M.zName[id] then return M.zName[id] end
     if ownNew[id] then return myTag() .. id end
     return id
@@ -334,10 +357,12 @@ end
 
 function M.alias(peerId, localId, pc)
     toPeer[localId] = peerId
+    M.localOf[peerId] = localId
     aliased[peerId] = pc
     if localId ~= peerId then pairedLocal[localId] = true end
 end
 
+function M.isCopyOf(peerId) return M.localOf[peerId] ~= nil end
 function M.hasAlias(peerId) return aliased[peerId] ~= nil end
 
 -- The peer's thing peerId is ours pc, which the level made without a save id (ocean.lua).
@@ -2839,6 +2864,7 @@ function M.peerJoined()
     for _ in pairs(ownNew) do n = n + 1 end
     for _ in pairs(toPeer) do n = n + 1 end
     aliased, pairedLocal, ownNew, toPeer, removedByPeer = native.heldMap(), {}, {}, {}, {}
+    M.localOf, M.backAt, M.levelName = {}, {}, {}
     zeroHold = {}
     identLeft, identNone = {}, {}
     remote, missing, early = {}, {}, {}
@@ -2885,6 +2911,7 @@ function M.reset()
     M.farFrozen = {}
     persistComps, byId, indexed, indexedAs, lastScan = {}, native.heldMap(), {}, {}, -100
     aliased, pairedLocal, ownNew, toPeer, removedByPeer = native.heldMap(), {}, {}, {}, {}
+    M.localOf, M.backAt = {}, {}
     zeroHold, CUT.held, CUT.done = {}, {}, {}
     DECK.queue, DECK.passes, DECK.fastened, DECK.anySolid, DECK.solidAt = {}, {}, {}, false, -100
     detached, boundsCache, watching, lastReweld, onBack, goneAt = {}, {}, {}, {}, {}, {}
