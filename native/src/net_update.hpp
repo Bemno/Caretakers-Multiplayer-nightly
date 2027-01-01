@@ -99,7 +99,7 @@ namespace coopsync::net
                 if (m_busy) return;
                 m_busy = true;
             }
-            std::thread([self = shared_from_this(), work] {
+            start_thread([self = shared_from_this(), work] {
                 try { ((*self).*work)(); }
                 catch (const std::exception& e)
                 {
@@ -108,7 +108,7 @@ namespace coopsync::net
                 }
                 const std::lock_guard lock{self->m_lock};
                 self->m_busy = false;
-            }).detach();
+            });
         }
         std::string channel() { const std::lock_guard lock{m_lock}; return m_channel; }
         std::optional<std::pair<Version, Asset>> release(const std::string& which) const

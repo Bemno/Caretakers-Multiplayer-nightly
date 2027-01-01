@@ -939,13 +939,20 @@ end
 -- restart): it quit a moment later and none ran for the whole session, so reports
 -- said "no answer from coopnet" (NosYaMx, Linux, 0.2.78). Started again once its
 -- heartbeat is gone.
+-- In a session the new one has to hear of it: who the host is, and that the saves are guarded.
+local function restartCoopnet()
+    M.startCoopnet()
+    if not (role and guardReady) then return end
+    askGuard()
+    if role == "guest" and joinPeer and joinPeer:match("^%d+$") then net.send("steam", "join", joinPeer) end
+end
 local function watchCoopnet()
-    if watchFrom and net.inGameQuiet() == nil then return M.startCoopnet() end
+    if watchFrom and net.inGameQuiet() == nil then return restartCoopnet() end
     -- 30 s, not 10: a long pack or transfer may hold up its heartbeat, and two coopnets would fight.
     if not watchFrom or os.time() < watchFrom or coopnetAlive(30) then return end
     log("coopnet svarar inte (ingen puls), startas igen")
     watchFrom = nil
-    M.startCoopnet()
+    restartCoopnet()
 end
 
 function M.tick()
@@ -1004,7 +1011,8 @@ function M.tick()
     end
     local guardWait = pendingLoad and pendingLoad ~= "Coop/" .. CLIENT and not guardReady
         and guardAskedAt and os.time() - guardAskedAt < GUARD_WAIT
-    if guardWait and os.time() - guardLastAsk >= GUARD_ASK_AGAIN then
+    local unheard = role and level == MAP and guardAskedAt and not guardReady
+    if (guardWait or unheard) and os.time() - guardLastAsk >= GUARD_ASK_AGAIN then
         sendGuard()
     end
     if pendingNew and level == "Empty" then

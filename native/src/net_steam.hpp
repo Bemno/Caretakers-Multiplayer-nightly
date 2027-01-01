@@ -5,6 +5,7 @@
 // callback 1251; the config value for them (204) made Steam warn for every message.
 #pragma once
 
+#include "net_fault.hpp"
 #include "net_social.hpp"
 
 namespace coopsync::net
@@ -33,7 +34,7 @@ namespace coopsync::net
       public:
         SteamHook(int size, std::function<void(void*)> f) : m_size(size), m_f(std::move(f)) {}
         // On the game's thread, inside the game's own Steam code: nothing may escape.
-        void Run(void* p) override { try { m_f(p); } catch (...) {} }
+        void Run(void* p) override { const Guarded g; try { m_f(p); } catch (const std::exception&) {} }
         void Run(void* p, bool, uint64_t) override { Run(p); }
         int GetCallbackSizeBytes() override { return m_size; }
     };
@@ -206,7 +207,7 @@ namespace coopsync::net
                 if (!host.empty()) event("steam|0|joinrequest|" + field(host));
             });
         }
-        ~SteamLink() override { for (const auto& h : m_hooks) try { call<void>("SteamAPI_UnregisterCallback", static_cast<SteamCallback*>(h.get())); } catch (...) {} }
+        ~SteamLink() override { for (const auto& h : m_hooks) try { call<void>("SteamAPI_UnregisterCallback", static_cast<SteamCallback*>(h.get())); } catch (const std::exception&) {} }
 
         const char* kind() const override { return "steam"; }
         uint64_t me() const { return m_me; }

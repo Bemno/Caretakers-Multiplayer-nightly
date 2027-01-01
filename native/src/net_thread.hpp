@@ -12,6 +12,9 @@
 
 namespace coopsync::net
 {
+    constexpr double FAULTS_WITHIN = 60.0;
+    constexpr int FAULTS_MOST = 10, RENEWALS_MOST = 3;
+
     struct Options { fs::path dir, savedir, dll; bool udp = false; int listen = 0; std::string peer; double loss = 0; };
 
     inline fs::path absolute(const std::string& p) { return fs::path{fs::absolute(P(p)).native()}.lexically_normal(); }
@@ -110,7 +113,8 @@ namespace coopsync::net
             }
             const struct Known { std::atomic<Bridge*>& b; ~Known() { b = nullptr; } } known{m_bridge};
             m_bridge = bridge.get();
-            double reported = monotonic(), complained = 0;
+            double reported = monotonic(), complained = 0, counted = reported;
+            int faults = g_faults, renewals = 0;
             for (;;)
             {
                 const double now = monotonic();
@@ -124,11 +128,26 @@ namespace coopsync::net
                     bridge->step(now, lines);
                     bridge->reporter->keep_log(now);
                 }
-                catch (const std::exception& e) { if (now - complained > 1) { complained = now; log("fel i slingan: " + describe(e)); } }
+                catch (const std::exception& e) { count_fault(e); if (now - complained > 1) { complained = now; log("fel i slingan: " + describe(e)); } }
+                mend_stack();
                 if (const auto out = bridge->take_lua(); !out.empty())
                 {
                     const std::lock_guard lock{m_lock};
                     for (const auto& l : out) { m_to_mod += l; m_to_mod += '\n'; }
+                }
+                // One is skipped and the session goes on; many mean that what the bridge holds is not to be trusted.
+                if (now - counted > FAULTS_WITHIN) { counted = now; faults = g_faults; }
+                if (g_faults - faults >= FAULTS_MOST)
+                {
+                    // Never deleted: taking ruined memory down would end the game.
+                    Bridge* was = bridge.release();
+                    m_bridge = nullptr;
+                    if (++renewals > RENEWALS_MOST) { log("för många minnesfel, nätdelen i spelet slutar"); was->let_go(); return; }
+                    log("många minnesfel, nätdelen börjar om (" + std::to_string(renewals) + " av " + std::to_string(RENEWALS_MOST) + ")");
+                    bridge = std::make_unique<Bridge>(*was);
+                    m_bridge = bridge.get();
+                    counted = now;
+                    faults = g_faults;
                 }
                 if (now - reported > 10)
                 {
@@ -153,11 +172,11 @@ namespace coopsync::net
                 try { link = std::make_unique<SteamLink>(m_o.dll); }
                 catch (const std::exception& e) { link = std::make_unique<NoSteamLink>(describe(e)); }
             }
-            std::thread([this, l = std::move(link)]() mutable {
+            start_thread([this, l = std::move(link)]() mutable {
                 // Nothing may leave the thread: it would take the game with it.
-                try { run(std::move(l)); } catch (...) {}
+                try { run(std::move(l)); } catch (const std::exception&) {}
                 m_beat = 0;
-            }).detach();
+            });
         }
         void send(std::string_view line)
         {

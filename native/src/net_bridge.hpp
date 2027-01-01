@@ -424,12 +424,30 @@ namespace coopsync::net
             m_unsettled = m_saves.left_over();
             tell(m_link->hello_lines());
         }
+        // After many memory faults: the connection, the save guard and what the mod has said go on
+        // here, what was under way starts over. Only let_go may be called on `was` after this.
+        explicit Bridge(Bridge& was)
+            : m_link(std::move(was.m_link)), m_lan(std::move(was.m_lan)), m_game(was.m_game), m_mods(was.m_mods),
+              m_rx(was.m_saves.coop), m_rx_copy(was.m_saves.store / L".kopia"), m_saves(was.m_saves.coop), m_worlds(m_saves),
+              m_guarding(was.m_guarding), m_unsettled(was.m_unsettled), m_leave_by(was.m_leave_by), m_social(was.m_social),
+              m_wanted(was.m_wanted), m_headers_only(was.m_headers_only), m_client(was.m_client), m_has_host(was.m_has_host),
+              sent(was.sent), received(was.received), mouse_down(was.mouse_down), reporter(was.reporter), updater(was.updater)
+        {
+            m_saves.in_session = was.m_saves.in_session;
+            m_typing.set(was.m_typing.on);
+            if (std::any_of(was.m_outgoing.begin(), was.m_outgoing.end(), [](const Outgoing& o) { return o.name != COPY_NAME; })) tell("fileerror|0|network part started over");
+        }
+        // The ports and Steam's callbacks, for the coopnet.exe that takes over.
+        void let_go() { m_link.reset(); m_lan.reset(); }
         const char* transport() const { return m_game->kind(); }
 
         void from_lua(const std::string& line)
         {
             const auto args = [&] { auto p = split(line, '|'); p.erase(p.begin(), p.begin() + static_cast<ptrdiff_t>(std::min<size_t>(2, p.size()))); return p; };
             if (line.starts_with("update|")) { if (updater) updater->command(args()); return; }
+#ifdef NET_FAULT_TEST
+            if (line.starts_with("fault|")) return make_fault(arg(args(), 0));
+#endif
             if (line.starts_with("typing|")) return m_typing.set(line.ends_with("|1"));
             if (line.starts_with("report|")) { if (reporter) reporter->command(args(), transport()); return; }
             if (line.starts_with("save|")) return save_command(args());
@@ -455,13 +473,15 @@ namespace coopsync::net
             for (const auto& line : from_mod)
             {
                 try { from_lua(line); }
-                catch (const std::exception& e) { log("rad från moden hoppades över (" + describe(e) + "): " + field(clean_utf8(line.substr(0, 80)))); }
+                catch (const std::exception& e) { count_fault(e); log("rad från moden hoppades över (" + describe(e) + "): " + field(clean_utf8(line.substr(0, 80)))); }
+                mend_stack();
             }
             if (m_game != m_link.get()) m_link->receive(); // Steam's channel 0 is drained, not used
             for (const auto& pkt : m_game->receive())
             {
                 try { from_peer(pkt); }
-                catch (const std::exception& e) { log("rad från nätet hoppades över (" + describe(e) + "): " + field(clean_utf8(pkt.substr(0, 60)))); }
+                catch (const std::exception& e) { count_fault(e); log("rad från nätet hoppades över (" + describe(e) + "): " + field(clean_utf8(pkt.substr(0, 60)))); }
+                mend_stack();
             }
             if (!m_ask.empty() && m_asks < ASKS && now - m_asked_at >= ASK_EVERY)
             {

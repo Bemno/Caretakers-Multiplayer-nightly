@@ -47,7 +47,7 @@
 #include "fields.hpp"
 #include "gate.hpp"
 #include "live.hpp"
-#include "net_thread.hpp"
+#include "net.hpp"
 #include "objects.hpp"
 #include "persist.hpp"
 #include "proptext.hpp"
@@ -246,27 +246,27 @@ namespace
 
     int net_chosen(const Lua& lua)
     {
-        lua.set_bool(coopsync::net::chosen());
+        lua.set_bool(coopsync::net::is_chosen());
         return 1;
     }
 
     int net_start(const Lua& lua)
     {
-        lua.set_bool(lua.is_string() && coopsync::net::start(std::string(lua.get_string())));
+        lua.set_bool(lua.is_string() && coopsync::net::start_engine(std::string(lua.get_string())));
         return 1;
     }
 
     int net_send(const Lua& lua)
     {
-        const bool sent = coopsync::net::g_engine && lua.is_string();
-        if (sent) coopsync::net::g_engine->send(lua.get_string());
+        const bool sent = coopsync::net::has_engine() && lua.is_string();
+        if (sent) coopsync::net::engine_send(lua.get_string());
         lua.set_bool(sent);
         return 1;
     }
 
     int net_recv(const Lua& lua)
     {
-        const auto text = coopsync::net::g_engine ? coopsync::net::g_engine->receive() : std::string{};
+        const auto text = coopsync::net::engine_receive();
         if (text.empty()) lua.set_nil();
         else lua.set_string(text.data(), text.size());
         return 1;
@@ -274,7 +274,7 @@ namespace
 
     int net_alive(const Lua& lua)
     {
-        const auto quiet = coopsync::net::g_engine ? coopsync::net::g_engine->quiet() : std::nullopt;
+        const auto quiet = coopsync::net::engine_quiet();
         if (quiet) lua.set_number(*quiet);
         else lua.set_nil();
         return 1;
@@ -364,7 +364,7 @@ namespace
             ModName = L"CoopSyncNative";
             ModVersion = L"1";
             g_in.reserve(coopsync::RING_BYTES);
-            coopsync::net::loaded();
+            coopsync::net::mod_loaded();
         }
 
         ~CoopSyncNative() override
@@ -431,7 +431,7 @@ namespace
 // The only word a closing game gives: UE4SS does not unload its mods.
 BOOL WINAPI DllMain(HINSTANCE, DWORD reason, LPVOID)
 {
-    if (reason == DLL_PROCESS_DETACH) coopsync::net::ending();
+    if (reason == DLL_PROCESS_DETACH) coopsync::net::game_ending();
     return TRUE;
 }
 

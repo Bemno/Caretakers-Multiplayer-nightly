@@ -1,14 +1,14 @@
 # Changelog
 
-## 0.3.00-n10 — 2027-01-01
+## 0.3.00-n11 — 2027-01-01
 
-The network part now runs inside the game instead of in coopnet.exe. Please help us test it!
+An error in the built-in network part no longer has to end your game.
 
-- On by default in nightlies. Stable versions still use coopnet.exe, and you can play with someone who uses it.
-- Tested on our bench, but not yet over Steam between two players or on Linux. Please tell us how it goes, also when it works.
-- Problems? Put a file named coopnet_val.txt with the text exe in the CoopSync mod folder and restart the game to go back to coopnet.exe. Then send a report: Esc > Report a multiplayer bug.
-- The last step of updating from the menu is not tested in a real game with the new network part. If the next update does not install, download the installer from the release page and run it by hand.
-- Bug reports now show which network part was in use.
+- The network part inside the game (main.dll) now skips most memory errors and keeps the session going. If there are many, it restarts itself without dropping the other player, and after three restarts coopnet.exe takes over.
+- If the network part is replaced in the middle of a session, the protection of your singleplayer saves is switched on again. Before, it stayed off for the rest of the session.
+- A broken zip file can no longer make the game use several GB of memory.
+- Bug reports show how many memory errors were skipped.
+- To go back to coopnet.exe, write `exe` in `CoopSync\coopnet_val.txt` and restart the game.
 
 ## 0.2.99 — 2026-12-28
 

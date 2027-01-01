@@ -111,6 +111,8 @@ namespace coopsync::net
             if (e.method == 0) out = packed;
             else if (e.method == 8)
             {
+                // Deflate packs 1032 to 1 at best: a broken or hostile zip that says more would take gigabytes.
+                if (e.size > size_t{e.packed} * 1032 + 64) throw std::runtime_error("broken zip");
                 out.resize(size_t{e.size} + 1); // one more: a member longer than it says is caught
                 z_stream z{};
                 if (inflateInit2(&z, -MAX_WBITS) != Z_OK) throw std::runtime_error("inflate");

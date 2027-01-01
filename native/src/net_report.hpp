@@ -6,6 +6,7 @@
 
 #include <Xinput.h>
 
+#include "net_fault.hpp"
 #include "net_http.hpp"
 #include "net_saves.hpp"
 #include "net_scrub.hpp"
@@ -288,7 +289,10 @@ namespace coopsync::net
                 }
                 const auto yes = [](const json& i) { return i.value("crashed", false) ? "yes" : "no"; };
                 const auto said = scrub(strip(text), names);
-                auto content = "**Bug report " + id + "** (" + which + ", crash: " + yes(info) + ")\n" + scrub(header, names) + " net=" + net + " part=dll "
+                // Wrong memory accesses in the network part (net_fault.hpp): was it the one that crashed?
+                const auto faults = split(read_or(src / L"coopnet.log"), '\n');
+                const auto count = std::count_if(faults.begin(), faults.end(), [](const std::string& l) { return l.find(FAULT_WORD) != std::string::npos; });
+                auto content = "**Bug report " + id + "** (" + which + ", crash: " + yes(info) + ")\n" + scrub(header, names) + " net=" + net + " part=dll " + (count ? "netfaults=" + std::to_string(count) + " " : "")
                     + environment(m_p) + " " + platform() + " " + gamepads() + "\n> " + (said.empty() ? "(no text)" : said);
                 if (!prev.empty())
                 {
@@ -370,7 +374,7 @@ namespace coopsync::net
             const auto info = read_json(m_p.last / L"info.json");
             if (!info.is_null() && !info.value("sent", false))
                 m_events.put(std::string{"report|0|pending|"} + (info.value("crashed", false) ? "1" : "0") + "|" + std::to_string(static_cast<int64_t>(info.value("time", 0.0))));
-            if (auto waiting = list_or(m_p.queue); !waiting.empty()) std::thread([self = shared_from_this(), waiting = std::move(waiting)] { self->send_waiting(waiting); }).detach();
+            if (auto waiting = list_or(m_p.queue); !waiting.empty()) start_thread([self = shared_from_this(), waiting = std::move(waiting)] { self->send_waiting(waiting); });
         }
         // UE4SS.log is written over at the next start: what is new in it goes to live/.
         void keep_log(double now, bool force = false)
@@ -426,9 +430,9 @@ namespace coopsync::net
             }
             Lines names;
             for (const auto& n : split(a[3], ',')) if (!n.empty()) names.push_back(n);
-            std::thread([self = shared_from_this(), id, which, names, header = a[4], text = join({a.begin() + 5, a.end()}, "|"), dumps, net = std::string{net}] {
+            start_thread([self = shared_from_this(), id, which, names, header = a[4], text = join({a.begin() + 5, a.end()}, "|"), dumps, net = std::string{net}] {
                 self->send(id, which, names, header, text, dumps, net);
-            }).detach();
+            });
         }
     };
 } // namespace coopsync::net
