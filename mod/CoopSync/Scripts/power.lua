@@ -344,12 +344,18 @@ local function stateOf(cable)
     return string.format("%s|%s|%s", tostring(cable:IsConnected()), a, b)
 end
 
+-- Class defaults, and the harpoon's line, which harpoon.lua shows.
+function M.ofHarpoon(c)
+    local name = c:GetFullName()
+    return name:find("Default__", 1, true) or name:find("BP_ModuleCable_Harpoon_C", 1, true)
+end
+
 local function allCables()
     -- 0x30: no class defaults or templates (see boxes.scan).
     local ok, found = pcall(require("native").all, "ModulesConnectCable", 0x30)
     local list = {}
     for _, c in ipairs((ok and found) or {}) do
-        local okV, valid = pcall(function() return c:IsValid() and not c:GetFullName():find("Default__", 1, true) end)
+        local okV, valid = pcall(function() return c:IsValid() and not M.ofHarpoon(c) end)
         if okV and valid then list[#list + 1] = c end
     end
     return list
@@ -756,7 +762,7 @@ local function sliceCables(slice)
     local list = {}
     for _, c in ipairs((ok and found) or {}) do
         local okV, valid = pcall(function()
-            return inSlice(c, slice, CABLE_SLICES) and c:IsValid() and not c:GetFullName():find("Default__", 1, true)
+            return inSlice(c, slice, CABLE_SLICES) and c:IsValid() and not M.ofHarpoon(c)
         end)
         if okV and valid then list[#list + 1] = c end
     end

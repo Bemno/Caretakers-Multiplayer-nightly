@@ -102,7 +102,9 @@ local CFG = {
     SKIP_NAMES = {
         BP_Location_Fabricator_C = true,                -- blueprints (build): never made by the mod
         BP_Hook_Attachment_C = true,                    -- the hand hook of a line (power)
+        BP_Harpoon_Attachment_C = true,                 -- the harpoon's hook (harpoon)
         WeatherVolumeActor_C = true,                    -- the game's own, every few seconds (weather)
+        BP_Light_PlayerPortal_C = true,                 -- a built gate makes its own in each game
     },
 }
 M.CFG = CFG
@@ -192,7 +194,7 @@ local function ends(bytes)
                 out[#out + 1] = {
                     anchorAt = anchorAt, anchor = (string.unpack("<i8", bytes, anchorAt)),
                     moduleAt = moduleAt, module = (string.unpack("<i8", bytes, moduleAt)),
-                    socket = (string.unpack("<I4", bytes, socketAt)), worldAt = worldAt,
+                    socketAt = socketAt, socket = (string.unpack("<I4", bytes, socketAt)), worldAt = worldAt,
                 }
             end
         end
@@ -217,6 +219,7 @@ local function on() return CFG.ENABLED and native.persistOn end
 local function skip(actor)
     local name = actor:GetClass():GetFName():ToString()
     if CFG.SKIP_NAMES[name] then return name end
+    if require("vehicles").isMount(actor) then return nil end   -- a sled put down; vehicles.lua moves it
     for _, path in ipairs(CFG.SKIP_CLASSES) do
         local c = const(path)
         if c and c:IsValid() and actor:IsA(c) then return path end
@@ -456,15 +459,17 @@ local function look(q, ps, t)
         q.near = true
         log.debug("placed: %s %s starts farther than %d cm away, an end is within it", cls, key, CFG.REACH)
     end
-    -- Still being built: wait until it stays the same.
-    if bytes ~= q.last then
+    -- Still being built: wait until it stays the same. A sled may be ridden off at once.
+    local mount = require("vehicles").isMount(actor)
+    if not mount and bytes ~= q.last then
         q.last, q.still = bytes, t
         return false
     end
-    if t - q.still < CFG.STABLE then return false end
+    if not mount and t - q.still < CFG.STABLE then return false end
     local full = actor:GetClass():GetFullName()
-    local e = { h = native.keep(pc), cls = cls, path = full and full:match("%S+%s+(%S+)") or cls }
+    local e = { h = native.keep(pc), cls = cls, path = full and full:match("%S+%s+(%S+)") or cls, mount = mount }
     props.registerOwn(key, pc)
+    if mount then require("vehicles").claim(actor) end
     own[key] = e
     e.tag = watch(actor, key)
     send(key, e, bytes, actor)
@@ -480,9 +485,22 @@ local function check(ps, t)
         local actor = pc and pc:IsValid() and pc:GetOwner()
         if not (actor and actor:IsValid()) then
             own[key] = nil
-        else
+        elseif not e.mount then     -- a sled's record changes as it moves
             local bytes = record(ps, pc)
             if bytes and bytes ~= e.sent then send(key, e, bytes, actor) end
+        end
+    end
+    -- Made again after its area was away, a sled is made where it was last.
+    for _, c in pairs(copies) do
+        if c.mount and c.msg then
+            pcall(function()
+                local a = native.get(c.h):GetOwner()
+                local l, r = a:K2_GetActorLocation(), a:K2_GetActorRotation()
+                c.at = { X = l.X, Y = l.Y, Z = l.Z }
+                c.msg[5], c.msg[6] = "-", "-"
+                c.msg[7], c.msg[8], c.msg[9] = fmt(l.X), fmt(l.Y), fmt(l.Z)
+                c.msg[10], c.msg[11], c.msg[12] = fmt(RotP(r)), fmt(r.Yaw), fmt(r.Roll)
+            end)
         end
     end
 end
@@ -593,9 +611,13 @@ local function ownEnds(bytes, text)
             local s = power.findSocket(key)
             if not (s and s:IsValid()) then return nil, key end
             local okS, sid = pcall(function() return s.SocketId end)
-            if not (okS and sid == e.socket) then
-                log.debug("placed: socket %s here has id %s, the record %s: end left as it came", key, tostring(sid), tostring(e.socket))
+            if not (okS and math.type(sid) == "integer") then
+                log.debug("placed: socket %s here has no id (%s): end left as it came", key, tostring(sid))
             else
+                -- A module made this session has its own socket ids in each game. Left with
+                -- the other game's, the end was found by place only, and with the boat lying
+                -- elsewhere it waited for its socket for good (_paxi_ 2027-01-01).
+                bytes = put(bytes, e.socketAt, string.pack("<I4", sid & 0xFFFFFFFF))
                 -- An end on a thing with a runtime id names it so; the boat's
                 -- own sockets name none (0), and stay so.
                 local o = s:GetOwner()
@@ -753,7 +775,7 @@ onPlaced = function(msg, w)
     local key = tostring(id)
     props.alias(wire, key, pc)
     if not props.isHost then persist.keepOut(actor) end
-    local e = { h = native.keep(pc), wire = wire, cls = path }
+    local e = { h = native.keep(pc), wire = wire, cls = path, mount = require("vehicles").isMount(actor) }
     if not props.isHost then
         local l = actor:K2_GetActorLocation()
         e.msg, e.at = msg, { X = l.X, Y = l.Y, Z = l.Z }
@@ -810,6 +832,12 @@ function M.reset()
     for _, e in pairs(copies) do native.unwatchEnd(e.tag) native.release(e.h) end
     follower, base, queue, own, copies, byWire, waiting, taken = nil, nil, {}, {}, {}, {}, {}, {}
     lastCheck, lastRetry = -100, -100
+end
+
+-- Made since this world settled, not loaded from the save.
+function M.isNew(pc)
+    local rt = pc.PersistentUniqueIdRuntime
+    return base ~= nil and math.type(rt) == "integer" and rt > base
 end
 
 return M

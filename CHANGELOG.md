@@ -1,15 +1,20 @@
 # Changelog
 
-## 0.3.00-n13 — 2027-01-02
+## 0.3.00-n14 — 2027-01-02
 
-Loose things stay on the boat, the whale is in the same place for both, and mooring lines stop tugging. Both players need this version.
+Harpoons, sleds, Transfer Gates and DataFreight work for both players, and loose things on the boat are no longer doubled. Both players need this version.
 
-- Fix: pods, batteries and canisters knocked loose on a boat the other player steers are put back in place instead of being left in the sea (found by meigrafd)
-- Fix: the whale's body is in the same place for both players, also with a mooring line in it
-- Fix: the copy of the other player's mooring line no longer pulls at the boat (found by meigrafd)
-- New: seed vaults open and close for both players (found by meigrafd)
-- A pod picked up from the other player should keep its seed (found by meigrafd, please test)
-- Bug reports now show when a module you placed was too far away to be sent
+- Fix: loose things on the boat were doubled for the host, or went missing for the guest, when a player came straight back to the boat from far away
+- Fix: the other player sees the harpoon's arm, its line and what it reels in
+- Fix: container doors the other player opened are visible and can be used (found by _paxi_)
+- Fix: mounted cables no longer get stuck on "Waiting for its socket" (found by _paxi_)
+- Fix: a photo drone parked on the ground shows for the other player
+- Fix: pods stand still in elevators (found by meigrafd)
+- Fix: the guest gets materials from dismantling a dead shark
+- New: sleds are synced, both placed and ridden
+- New: DataFreight works for both players: nothing sent or ordered is doubled or lost
+- Fix: a Transfer Gate you build gets one lamp for the other player, not two
+- Not tried in a real game yet, please test: the harpoon on a moving boat, and travelling through a gate you built
 
 ## 0.2.99 — 2026-12-28
 

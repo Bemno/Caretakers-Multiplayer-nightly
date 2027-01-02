@@ -11,6 +11,9 @@ local M = {}
 local native = require("native")
 
 local VEHICLE_CLASS = "/Script/Voyage.VoyageVehiclePawn"
+-- The sled (BP_Sled_C, Update 8) is no vehicle pawn to the game: an item that lies there
+-- as this pawn and is ridden by it. placed.lua makes one that was put down.
+local MOUNT_CLASS = "/Script/Voyage.VoyageMountablePawn"
 local BOAT_CLASS = "/Script/Voyage.VoyageBoatPawn"
 local DRONE_CLASS = "/Script/Voyage.VoyageVehicleCameraDronePawn"
 local PERSIST_CLASS = "/Script/Voyage.VoyagePersistentActorComponent"
@@ -57,13 +60,29 @@ local function rename(old, new)
     if driving == old then driving = new end
 end
 
+function M.isMount(a)
+    local c = StaticFindObject(MOUNT_CLASS)
+    return c ~= nil and c:IsValid() and a:IsA(c)
+end
+
+-- A sled this player put down slides until it lies still: theirs, as if they had ridden it.
+function M.claim(a)
+    local key = keyOf(a)
+    if not key or owner[key] == "peer" then return end
+    vehicles[key], owner[key] = pathOf(a), "me"
+end
+
 local function scan()
     lastScan = now()
     local fresh, was = {}, {}
     for key, p in pairs(vehicles) do was[p] = key end
     local boatCls, droneCls = StaticFindObject(BOAT_CLASS), StaticFindObject(DRONE_CLASS)
-    local ok, found = pcall(native.all, "VoyageVehiclePawn", 0x10)
-    for _, a in ipairs((ok and found) or {}) do
+    local all = {}
+    for _, class in ipairs({ "VoyageVehiclePawn", "VoyageMountablePawn" }) do
+        local ok, found = pcall(native.all, class, 0x10)
+        for _, a in ipairs((ok and found) or {}) do all[#all + 1] = a end
+    end
+    for _, a in ipairs(all) do
         pcall(function()
             if not a:IsValid() then return end
             local p = pathOf(a)
@@ -327,7 +346,7 @@ function M.tick()
     local mine
     if pawn and pawn:IsValid() then
         local vc = StaticFindObject(VEHICLE_CLASS)
-        if vc and vc:IsValid() and pawn:IsA(vc) then mine = keyOf(pawn) end
+        if (vc and vc:IsValid() and pawn:IsA(vc)) or M.isMount(pawn) then mine = keyOf(pawn) end
         if mine and not vehicles[mine] then vehicles[mine] = pathOf(pawn) end
     end
     if mine ~= driving then

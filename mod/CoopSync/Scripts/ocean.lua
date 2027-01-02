@@ -362,7 +362,7 @@ local function guestScan(baseline)
             if baseline or x.saved or isLinked(x.id) or props.sentDrops[x.id]
                 or props.zeroPaired[x.actor:GetAddress()] then
                 known[x.id] = true
-            elseif nearOwnPawn(x.actor) then
+            elseif nearOwnPawn(x.actor) or require("freight").nearRequester(x.actor:K2_GetActorLocation()) then
                 if settleNear(x, items) then known[x.id] = true end
             else
                 suspects[x.id] = suspects[x.id] or now()

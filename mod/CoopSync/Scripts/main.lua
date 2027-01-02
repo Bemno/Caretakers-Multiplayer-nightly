@@ -1156,7 +1156,7 @@ local function handle(msg)
         end
         return
     end
-    if doors.handle(msg) or ladders.handle(msg) or require("seedvault").handle(msg) or questworld.handle(msg) or quests.handle(msg) or require("snaps").handle(msg) or swarms.handle(msg) or props.handle(msg) or drops.handle(msg) or paint.handle(msg) or gear.handle(msg) or zap.handle(msg, puppet) or drone.handle(msg) or power.handle(msg) or mods.handle(msg) or prog.handle(msg) or build.handle(msg) or boat.handle(msg) or weather.handle(msg) or npc.handle(msg) or require("bear").handle(msg) or require("bearbag").handle(msg) or boxes.handle(msg) or machines.handle(msg) or repair.handle(msg) or vehicles.handle(msg) or lamp.handle(msg) or phone.handle(msg) or voice.handle(msg) or mapicons.handle(msg) or terminals.handle(msg) or peerinv.handle(msg) or peerpower.handle(msg) or anim.handle(msg) or ocean.handle(msg) or placed.handle(msg) or require("fornet").handle(msg) then return end
+    if doors.handle(msg) or require("cargodoors").handle(msg) or require("harpoon").handle(msg) or ladders.handle(msg) or require("seedvault").handle(msg) or questworld.handle(msg) or quests.handle(msg) or require("snaps").handle(msg) or swarms.handle(msg) or props.handle(msg) or drops.handle(msg) or paint.handle(msg) or gear.handle(msg) or zap.handle(msg, puppet) or drone.handle(msg) or power.handle(msg) or mods.handle(msg) or prog.handle(msg) or build.handle(msg) or boat.handle(msg) or weather.handle(msg) or npc.handle(msg) or require("bear").handle(msg) or require("bearbag").handle(msg) or boxes.handle(msg) or machines.handle(msg) or repair.handle(msg) or vehicles.handle(msg) or lamp.handle(msg) or phone.handle(msg) or voice.handle(msg) or mapicons.handle(msg) or terminals.handle(msg) or peerinv.handle(msg) or peerpower.handle(msg) or anim.handle(msg) or ocean.handle(msg) or placed.handle(msg) or require("fornet").handle(msg) then return end
 end
 
 local sectionCost, sectionAt = {}, os.time()
@@ -1177,7 +1177,7 @@ end
 -- is stuck, flush will never finish" (a drop of unloaded loot). There only
 -- the timing-critical kinds are handled; the rest wait for the tick, which
 -- UE4SS runs at the top of the engine tick.
-local FRAME_KINDS = { pos = true, prop = true, boat = true, bctl = true, npc = true, bear = true, doorpos = true, veh = true, vrest = true, dron = true, ping = true, pong = true }
+local FRAME_KINDS = { pos = true, prop = true, boat = true, bctl = true, npc = true, bear = true, doorpos = true, veh = true, vrest = true, dron = true, harp = true, ping = true, pong = true }
 local backlog = {}
 local NET_BUDGET = 6
 
@@ -1316,7 +1316,7 @@ local function tick()
         -- Left a world (the guest follows the host to a reload or another world):
         -- nothing of the old world carries over into the next one.
         early = {}
-        props.reset() power.reset() drops.reset() doors.reset() ladders.reset() require("seedvault").reset() questworld.reset() prog.reset() quests.reset() require("snaps").reset()
+        props.reset() power.reset() drops.reset() doors.reset() require("cargodoors").reset() require("harpoon").reset() require("freight").reset() ladders.reset() require("seedvault").reset() questworld.reset() prog.reset() quests.reset() require("snaps").reset()
     end
     if level == "Empty" then settledAt, calmSince, lastTickAt = nil, nil, nil end
     -- GetRealTimeSeconds starts over with each world: with the old stamps kept, no own
@@ -1351,6 +1351,9 @@ local function tick()
     pcall(build.arm)
     armFallGuard()
     doors.flush()
+    timed("containerdörrar", require("cargodoors").tick)
+    timed("harpun", require("harpoon").tick)
+    timed("frakt", require("freight").tick, realTime())
     timed("stegar", ladders.tick, realTime())
     timed("frövalv", require("seedvault").tick, realTime())
     timed("markör", markerTick, realTime())
@@ -1413,6 +1416,9 @@ log("native: DLL %s", require("native").liveOn and "laddad" or "saknas, ren Lua"
 log("laddad (%s), roll %s, sparplats %s, ansluter %s", ioName, tostring(cmdRole), tostring(slot), tostring(join))
 doors.init(net, log)
 ladders.init(net, log)
+require("cargodoors").init(net, log, localPC)
+require("harpoon").init(net, log, localPC)
+require("freight").init(log, function() return role == "guest" end)
 require("seedvault").init(net, log)
 questworld.init(net, log)
 quests.init(net, log, localPC)
@@ -1436,7 +1442,7 @@ local function setRole(r)
         if posReady and realTime() - lastPosSent >= POS_INTERVAL then timed("pos", sendOwnPosition) end
         placePuppet()
         animateFrame()
-    end) boat.addFrame(npc.frame) boat.addFrame(swarms.frame) boat.addFrame(function() drone.frame(puppet) end) boat.addFrame(require("bear").frame) boat.addFrame(props.frame) boat.addFrame(vehicles.frame) boat.addFrame(power.frame) boat.addFrame(require("deckcarry").frame) boat.addFrame(machines.frame) end
+    end) boat.addFrame(npc.frame) boat.addFrame(swarms.frame) boat.addFrame(function() drone.frame(puppet) end) boat.addFrame(require("bear").frame) boat.addFrame(props.frame) boat.addFrame(vehicles.frame) boat.addFrame(power.frame) boat.addFrame(require("deckcarry").frame) boat.addFrame(require("harpoon").frame) boat.addFrame(machines.frame) end
     require("deckcarry").init(log, realTime, boat, props, npc, localPC)
     weather.init(net, log, localPC, realTime, props, console, r == "host")
     ocean.init(net, log, localPC, realTime, props, r == "host")

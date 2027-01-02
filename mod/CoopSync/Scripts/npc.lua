@@ -879,6 +879,16 @@ local function followHealth(key, a, h)
                 if not sc:IsDead() then sc.bIsDead = true end
                 a.Mesh:SetSimulatePhysics(false)
             end)
+            -- What it gives when taken apart is read from NPCData, which only the game's own
+            -- spawner sets: the guest got nothing for a shark (report 20270102-081042-f3de,
+            -- bench hajmaterial.lua).
+            local okD, errD = pcall(function()
+                local nc = a.NPCComponent
+                if nc.NPCData and nc.NPCData:IsValid() then return end
+                local item = a:GetDismantleParentItem()
+                if item and item:IsValid() then nc:SetNPCData(item) end
+            end)
+            if not okD then log("npc: %s utan material, fel: %s", key, tostring(errD)) end
             pcall(M.openCopy, a, true)
             if not isHost then M.wrecks[key], M.died[key] = pathOf(a), true end
             log("npc: %s dog hos ägaren, ligger kvar som vrak", key)

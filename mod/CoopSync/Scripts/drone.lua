@@ -10,6 +10,8 @@ local MESH_CLASS = "/Script/Engine.MeshComponent"
 local SKEL_CLASS = "/Script/Engine.SkeletalMeshComponent"
 local STATIC_CLASS = "/Script/Engine.StaticMeshComponent"
 local KML = "/Script/Engine.Default__KismetMathLibrary"
+local PERSIST = "/Script/Voyage.VoyagePersistentActorComponent"
+local props = require("props")
 local LIST_KEEPALIVE, SILENT_SECONDS = 3, 0.6
 
 local function pathOf(o) return o:GetFullName():match("%S+%s+(%S+)") end
@@ -26,7 +28,15 @@ function M.isDrone(pawn)
     return pawn:GetClass():GetFName():ToString():find("Drone", 1, true) ~= nil
 end
 
+-- Parked on the ground it is an item (DA_CameraDrone) whose actor is a pawn: drops.lua sends
+-- it like any drop. Every module left it to another one, so only the player who put it down
+-- saw it (report 20270101-125142-5052).
+function M.is(actor)
+    return actor:GetClass():GetFName():ToString() == "BP_CameraDrone_C"
+end
+
 -- Flying.
+local flownId = nil
 local listFor, list, listSentAt = nil, nil, -100
 
 local function meshList(pawn)
@@ -59,18 +69,32 @@ function M.send(pawn)
     local addr = pawn:GetAddress()
     if listFor ~= addr then
         listFor, list = addr, meshList(pawn)
+        local pc = pawn:GetComponentByClass(StaticFindObject(PERSIST))
+        local id = pc and pc:IsValid() and props.saveId(pc)
+        flownId = id and props.wire(id) or nil
         log("drönare: %s, delar %s", pawn:GetClass():GetFName():ToString(), list == "" and "-" or list:gsub("[^;]*/([^/.,]+)%.[^;]*", "%1"))
     end
     if list ~= "" and now() - listSentAt >= LIST_KEEPALIVE then
         listSentAt = now()
         net.send("dronm", list)
+        if flownId then net.send("dronid", flownId) end
     end
     local l, r = pawn:K2_GetActorLocation(), pawn:K2_GetActorRotation()
     net.send("dron", f1(l.X), f1(l.Y), f1(l.Z), f1(pitchOf(r)), f1(r.Yaw), f1(r.Roll), string.format("%.3f", require("boat").prevFrameNow()))
 end
 
 function M.stopped()
-    if listFor then listFor, listSentAt = nil, -100 end
+    if not listFor then return end
+    listFor, listSentAt = nil, -100
+    -- The other game's parked copy comes down where this one does.
+    if flownId then
+        local pc = props.findById(flownId)
+        local a = pc and pc:IsValid() and pc:GetOwner()
+        -- Told first: put down later, the copy went back over the places streamed since.
+        net.send("dronend", flownId)
+        if a and a:IsValid() then props.watch(flownId, a.RootComponent, true) end
+        flownId = nil
+    end
 end
 
 -- Drawing at the other game.
@@ -122,7 +146,29 @@ M.bench = { add = add, sample = sample, reset = function() buf, offset, jitter, 
 -- and the parts are made once that is done.
 local ready = false
 
+-- The parked copy of the drone the other player flies: out of sight meanwhile.
+local copyId, copyAway, copyTryAt = nil, false, -100
+
+local function copyTick()
+    if not copyId then return end
+    local away = now() - heardAt <= SILENT_SECONDS
+    if away == copyAway or now() - copyTryAt < 1 then return end
+    local pc = props.findById(copyId)
+    local a = pc and pc:IsValid() and pc:GetOwner()
+    if not (a and a:IsValid()) then copyTryAt = now() return end
+    a.RootComponent:SetSimulatePhysics(false)
+    if not away and target then
+        a:K2_SetActorLocationAndRotation(target.loc, target.rot, false, {}, true)
+    end
+    a:SetActorHiddenInGame(away)
+    a:SetActorEnableCollision(not away)
+    copyAway = away
+    log("drönare %s: kopian %s", copyId, away and "gömd medan den andra flyger" or "nedsatt där den andra landade")
+    if not away then copyId = nil end
+end
+
 function M.load()
+    copyTick()
     if ready or not wanted then return end
     for asset in wanted:gmatch("%a,([^,;]+),[^;]*") do
         local o = StaticFindObject(asset)
@@ -169,6 +215,14 @@ function M.handle(msg)
         if msg[3] ~= wanted then wanted, shownFor, ready = msg[3], nil, false end
         return true
     end
+    if msg[1] == "dronid" then
+        if copyId ~= msg[3] then copyId, copyAway, copyTryAt = msg[3], false, -100 end
+        return true
+    end
+    if msg[1] == "dronend" then
+        if copyId == msg[3] then heardAt, copyTryAt = -100, -100 copyTick() end
+        return true
+    end
     if msg[1] ~= "dron" then return false end
     local n = {}
     for i = 3, 8 do n[#n + 1] = tonumber(msg[i]) or 0 end
@@ -207,7 +261,8 @@ function M.reset()
     clear()
     wanted, shownFor, target, heardAt, ready = nil, nil, nil, -100, false
     M.bench.reset()
-    listFor, list, listSentAt = nil, nil, -100
+    listFor, list, listSentAt, flownId = nil, nil, -100, nil
+    copyId, copyAway, copyTryAt = nil, false, -100
 end
 
 return M

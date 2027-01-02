@@ -140,6 +140,7 @@ end
 -- heights; the host sends where each elevator stopped (liftpos) and the guest
 -- moves its own there once it has stopped too.
 M.host = false
+local liftcarry = require("liftcarry")
 local lifts, liftScan, liftAt = {}, -100, 0
 
 -- Stopped is read from the distance, not the component's State (0 at an end,
@@ -168,11 +169,17 @@ local function liftTick(t)
                 seen[path] = true
                 local l = lifts[path]
                 if not (l and l.a:IsValid() and l.a:GetAddress() == a:GetAddress()) then
+                    if l and l.fast then liftcarry.release(l.fast) end
                     lifts[path] = { a = a, name = a:GetFName():ToString(), d = a.PlatformDistance, moving = false, want = l and l.want }
                 end
             end)
         end
-        for path in pairs(lifts) do if not seen[path] then lifts[path] = nil end end
+        for path, l in pairs(lifts) do
+            if not seen[path] then
+                if l.fast then liftcarry.release(l.fast) end
+                lifts[path] = nil
+            end
+        end
     end
     for path, l in pairs(lifts) do
         local ok, err = pcall(function()
@@ -184,6 +191,12 @@ local function liftTick(t)
             elseif not moving and l.want then
                 liftPlace(l)
                 d = l.d
+            end
+            if moving and not l.fast then
+                l.fast = liftcarry.fasten(l.a, log)
+            elseif not moving and l.fast then
+                liftcarry.release(l.fast)
+                l.fast = nil
             end
             l.d, l.moving = d, moving
         end)

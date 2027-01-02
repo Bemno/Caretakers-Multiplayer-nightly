@@ -92,6 +92,7 @@ local PAWN = "/Script/Engine.Pawn"
 -- Single-use modules (BP_SUModule_*, the fabricator's small battery) are modules
 -- too and never reached the other game (user 2026-11-30).
 local function isModule(actor)
+    if require("drone").is(actor) then return true end
     local cls = actor:GetClass():GetFName():ToString()
     if not (cls:find("^BP_Module_") or cls:find("^BP_SUModule_")) then return false end
     if actor:IsA(StaticFindObject(PAWN)) then return false end
@@ -746,6 +747,14 @@ local function examine(entry)
         log("släpp utan save-id: %s", actor:GetFullName())
         return
     end
+    -- Not a drop: the game loaded it in again beside a player who came back by gate or
+    -- respawn. Sent once more, the host got a second of each, 481 of 481, and the world's
+    -- own things, sent as the guest's, were lost to the guest (bench 2027-01-02, resaid.lua).
+    if props.sentDrops[id] or props.streamedOut[id] or props.wire(id):find(props.isHost and "^g%-" or "^h%-") then
+        if entry.frozen and props.deckBoat(loc, actor) and not props.ownsPhysicsAt(loc) then props.weldOnBoat(actor.RootComponent, loc) end
+        M.again = (M.again or 0) + 1
+        return
+    end
     local r = actor:K2_GetActorRotation()
     -- On a boat also its place on the boat: the receiver's boat lies elsewhere (the
     -- follower shows it 0.12 s late), and spawned at the world spot the piece came
@@ -981,6 +990,10 @@ function M.tick()
                 net.send("rest", f.id)
             end
         end
+    end
+    if M.again and #queue == 0 then
+        log("%d saker inladdade igen bredvid mig, inga släpp, skickas inte", M.again)
+        M.again = nil
     end
     local okM, errM = pcall(releaseMachineOutput)
     if not okM then log("släpp-fel (maskin): %s", tostring(errM)) end

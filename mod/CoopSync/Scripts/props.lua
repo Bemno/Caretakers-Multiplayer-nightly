@@ -308,6 +308,7 @@ local function wire(id)
 end
 
 M.wire = wire
+M.saveId = idOf
 -- Something made here this session (a drop, a module, a cable, ocean loot).
 function M.markOwn(id) if id then ownNew[tostring(id)] = true end end
 -- Our copy of something the peer made.
@@ -430,17 +431,34 @@ function CUT.flush()
     end
 end
 
+-- Loose things the game streamed out (own save id -> true): they come back with the same id,
+-- and beside a player back by gate or respawn drops.lua took them for the player's drops.
+M.streamedOut = {}
+local STREAMED_OUT = 3
+
 local function onEndPlay(ctx, reason)
     local okR, r = pcall(function() return reason:get() end)
+    if okR and r == STREAMED_OUT then
+        pcall(function()
+            local actor = ctx:get()
+            if not actor:GetClass():GetFName():ToString():find("DynamicMeshActor", 1, true) then return end
+            local id = idOf(actor:GetComponentByClass(StaticFindObject(PERSIST_CLASS)))
+            if id then M.streamedOut[id] = true end
+        end)
+    end
     if not okR or r ~= END_DESTROYED then return end
     pcall(function() M.noteEnded(ctx:get()) end)
     if os.time() < muteUntil then return end
     local actor = ctx:get()
     if onPlayerBody(actor) then return end
+    -- The harpoon's line and hook exist in the shooter's game only (harpoon.lua).
+    local okH, shot = pcall(function() return actor:GetClass():GetFName():ToString():match("^BP_ModuleCable_Harpoon") or actor:GetClass():GetFName():ToString():match("^BP_Harpoon_Attachment") end)
+    if okH and shot then return end
     local pc = actor:GetComponentByClass(StaticFindObject(PERSIST_CLASS))
     if not (pc and pc:IsValid()) then return end
     local okV, notMine = pcall(function()
         return actor:IsA(StaticFindObject("/Script/Voyage.VoyageVehiclePawn")) and not require("vehicles").ownsActor(actor)
+            and not require("drone").is(actor)
     end)
     if okV and notMine then
         local vid = idOf(pc)
@@ -526,6 +544,13 @@ local function onEndPlay(ctx, reason)
         if okI and fp then g.place = fp end
     end
     if zero and not g.place then return end
+    if not zero and g.place and wireId:match("^%-") and not M.sentDrops[id] then
+        local okC, spat = pcall(function() return require("placed").isNew(pc) and require("freight").nearConverter(actor:K2_GetActorLocation()) end)
+        if okC and spat then
+            log("borta: %s (id %s) ur en omvandlare, aldrig skickad, skickas inte", g.name, id)
+            return
+        end
+    end
     -- Update 8 destroys loose things without a save id near the player in bursts
     -- (2 102 in a guest's evening, up to 35 a second), and each went as a gone that
     -- took the nearest like thing within 15 m in the other game (user 2026-12-17).
@@ -709,6 +734,7 @@ local function flushGone()
         else
             net.send("gone", g.wireId or wire(g.id))
         end
+        M.sentDrops[g.id] = nil
         log("borta: %s (id %s)", g.name, g.id)
     end
 end
@@ -807,6 +833,7 @@ local function grabbed()
     -- Doors are grabbed too, but they are synced by doors.lua.
     local door = cls(DOOR_CLASS)
     if door and door:IsValid() and owner:IsA(door) then return nil end
+    if require("cargodoors").isDoor(comp, owner) then return nil end
     -- Cables are synced by power.lua; moving the whole actor would tear them.
     local cable = StaticFindObject("/Script/Voyage.ModulesConnectCable")
     if cable and cable:IsValid() and owner:IsA(cable) then return nil end
@@ -819,7 +846,7 @@ local function grabbed()
     -- a crate, the host's gyro got the crate's physics, flew 19 m in a second
     -- and was destroyed in both games (user 2026-12-01).
     local vehicle = StaticFindObject("/Script/Voyage.VoyageVehiclePawn")
-    if vehicle and vehicle:IsValid() and owner:IsA(vehicle) then return nil end
+    if vehicle and vehicle:IsValid() and owner:IsA(vehicle) and not require("drone").is(owner) then return nil end
     local pc = owner:GetComponentByClass(cls(PERSIST_CLASS))
     if not (pc and pc:IsValid()) then return comp, nil end
     local id = idOf(pc)
@@ -2914,7 +2941,7 @@ end
 function M.reset()
     held, heldId, releasedAt, weldSent, lastHeldSent = nil, nil, nil, false, -100
     hiddenOnBack, remote, missing, early = {}, {}, {}, {}
-    M.sentDrops, M.claimedPaths, M.seaJunk = {}, {}, {}
+    M.sentDrops, M.claimedPaths, M.seaJunk, M.streamedOut = {}, {}, {}, {}
     M.farFrozen = {}
     persistComps, byId, indexed, indexedAs, lastScan = {}, native.heldMap(), {}, {}, -100
     aliased, pairedLocal, ownNew, toPeer, removedByPeer = native.heldMap(), {}, {}, {}, {}
