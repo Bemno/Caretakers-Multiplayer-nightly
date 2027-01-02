@@ -119,6 +119,24 @@ function M.isOpen(a)
     return ok and v == true
 end
 
+-- The whale's body is a ragdoll not attached to its actor, which swims 13 m from it at
+-- the host. The guest's copy of the body lay 74 m off, with its sockets (report
+-- 20270101-201643-7df0, bench 2027-01-02, valkoll.lua).
+function M.looseBody(a)
+    local m = a.Mesh
+    if not (m and m:IsValid()) then return nil end
+    local p = m:GetAttachParent()
+    if p and p:IsValid() then return nil end
+    return m
+end
+
+function M.bodyFields(dead, a)
+    local ok, m = pcall(M.looseBody, a)
+    if dead or not ok or not m then return end
+    local l, r = m:K2_GetComponentLocation(), m:K2_GetComponentRotation()
+    return f1(l.X), f1(l.Y), f1(l.Z), f1(r.Yaw), f1(RotP(r)), f1(r.Roll)
+end
+
 local function sendOne(key, a)
     local hs = healthSeen[key]
     if not hs or now() - hs.at >= HEALTH_EVERY then
@@ -134,7 +152,8 @@ local function sendOne(key, a)
     local l = src and src:K2_GetComponentLocation() or a:K2_GetActorLocation()
     local r = src and src:K2_GetComponentRotation() or a:K2_GetActorRotation()
     net.send("npc", key, pathOf(a:GetClass()), f1(l.X), f1(l.Y), f1(l.Z), f1(r.Yaw), f1(RotP(r)),
-        string.format("%.3f", require("boat").frameNow()), hs.h and f1(hs.h) or "", f1(r.Roll), M.isOpen(a) and "1" or "0")
+        string.format("%.3f", require("boat").frameNow()), hs.h and f1(hs.h) or "", f1(r.Roll), M.isOpen(a) and "1" or "0",
+        M.bodyFields(src, a))
 end
 
 -- Host ---------------------------------------------------------------------
@@ -471,6 +490,7 @@ untame = function(a, key)
     local addr = a:GetAddress()
     if not tamed[addr] then return end
     tamed[addr] = nil
+    pcall(function() a:SetActorTickEnabled(true) end)
     pcall(function()
         local c = a.Controller
         if c and c:IsValid() then c:SetActorTickEnabled(true) end
@@ -886,6 +906,14 @@ local function wrap(a) return (a + 180) % 360 - 180 end
 local FAR_DIST, FAR_EVERY = 10000, 4
 local frameNo = 0
 
+-- The creature's own tick puts the body back where its physics last was, every frame.
+function M.placeBody(a, b)
+    if a:IsActorTickEnabled() then a:SetActorTickEnabled(false) end
+    local m = a.Mesh
+    if m:IsSimulatingPhysics(FName("None")) then m:SetSimulatePhysics(false) end
+    m:K2_SetWorldLocationAndRotation({ X = b.x, Y = b.y, Z = b.z }, Rot(b.pitch, b.yaw, b.roll), false, {}, true)
+end
+
 function M.frame()
     frameNo = frameNo + 1
     local here
@@ -917,6 +945,9 @@ function M.frame()
                             roll = x.roll + wrap(y.roll - x.roll) * t,
                             vx = (y.x - x.x) / math.max(y.st - x.st, 0.001), vy = (y.y - x.y) / math.max(y.st - x.st, 0.001),
                             vz = (y.z - x.z) / math.max(y.st - x.st, 0.001) }
+                        local p, q = x.body, y.body
+                        s.body = p and q and { x = lerp(p.x, q.x, t), y = lerp(p.y, q.y, t), z = lerp(p.z, q.z, t),
+                            yaw = p.yaw + wrap(q.yaw - p.yaw) * t, pitch = lerp(p.pitch, q.pitch, t), roll = p.roll + wrap(q.roll - p.roll) * t }
                         break
                     end
                 end
@@ -926,6 +957,7 @@ function M.frame()
                     return
                 end
                 require("boat").moveActor(a, { X = s.x, Y = s.y, Z = s.z }, Rot(s.pitch or 0, s.yaw, s.roll or 0))
+                if s.body then M.placeBody(a, s.body) end
                 -- The animation reads the movement component's velocity.
                 pcall(function() a.CharacterMovement.Velocity = { X = s.vx or 0, Y = s.vy or 0, Z = s.vz or 0 } end)
             end)
@@ -1118,7 +1150,9 @@ function M.handle(msg)
         remote[key] = r
         r.class, r.t = msg[4], now()
         r.buf[#r.buf + 1] = { st = st, off = off, x = tonumber(msg[5]), y = tonumber(msg[6]), z = tonumber(msg[7]),
-            yaw = tonumber(msg[8]) or 0, pitch = tonumber(msg[9]) or 0, roll = tonumber(msg[12]) or 0 }
+            yaw = tonumber(msg[8]) or 0, pitch = tonumber(msg[9]) or 0, roll = tonumber(msg[12]) or 0,
+            body = tonumber(msg[19]) and { x = tonumber(msg[14]), y = tonumber(msg[15]), z = tonumber(msg[16]),
+                yaw = tonumber(msg[17]), pitch = tonumber(msg[18]), roll = tonumber(msg[19]) } or nil }
         while #r.buf > 20 do table.remove(r.buf, 1) end
         local h = tonumber(msg[11])
         if h then

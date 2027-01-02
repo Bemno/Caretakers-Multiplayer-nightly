@@ -1156,7 +1156,7 @@ local function handle(msg)
         end
         return
     end
-    if doors.handle(msg) or ladders.handle(msg) or questworld.handle(msg) or quests.handle(msg) or require("snaps").handle(msg) or swarms.handle(msg) or props.handle(msg) or drops.handle(msg) or paint.handle(msg) or gear.handle(msg) or zap.handle(msg, puppet) or drone.handle(msg) or power.handle(msg) or mods.handle(msg) or prog.handle(msg) or build.handle(msg) or boat.handle(msg) or weather.handle(msg) or npc.handle(msg) or require("bear").handle(msg) or require("bearbag").handle(msg) or boxes.handle(msg) or machines.handle(msg) or repair.handle(msg) or vehicles.handle(msg) or lamp.handle(msg) or phone.handle(msg) or voice.handle(msg) or mapicons.handle(msg) or terminals.handle(msg) or peerinv.handle(msg) or peerpower.handle(msg) or anim.handle(msg) or ocean.handle(msg) or placed.handle(msg) or require("fornet").handle(msg) then return end
+    if doors.handle(msg) or ladders.handle(msg) or require("seedvault").handle(msg) or questworld.handle(msg) or quests.handle(msg) or require("snaps").handle(msg) or swarms.handle(msg) or props.handle(msg) or drops.handle(msg) or paint.handle(msg) or gear.handle(msg) or zap.handle(msg, puppet) or drone.handle(msg) or power.handle(msg) or mods.handle(msg) or prog.handle(msg) or build.handle(msg) or boat.handle(msg) or weather.handle(msg) or npc.handle(msg) or require("bear").handle(msg) or require("bearbag").handle(msg) or boxes.handle(msg) or machines.handle(msg) or repair.handle(msg) or vehicles.handle(msg) or lamp.handle(msg) or phone.handle(msg) or voice.handle(msg) or mapicons.handle(msg) or terminals.handle(msg) or peerinv.handle(msg) or peerpower.handle(msg) or anim.handle(msg) or ocean.handle(msg) or placed.handle(msg) or require("fornet").handle(msg) then return end
 end
 
 local sectionCost, sectionAt = {}, os.time()
@@ -1316,7 +1316,7 @@ local function tick()
         -- Left a world (the guest follows the host to a reload or another world):
         -- nothing of the old world carries over into the next one.
         early = {}
-        props.reset() power.reset() drops.reset() doors.reset() ladders.reset() questworld.reset() prog.reset() quests.reset() require("snaps").reset()
+        props.reset() power.reset() drops.reset() doors.reset() ladders.reset() require("seedvault").reset() questworld.reset() prog.reset() quests.reset() require("snaps").reset()
     end
     if level == "Empty" then settledAt, calmSince, lastTickAt = nil, nil, nil end
     -- GetRealTimeSeconds starts over with each world: with the old stamps kept, no own
@@ -1352,6 +1352,7 @@ local function tick()
     armFallGuard()
     doors.flush()
     timed("stegar", ladders.tick, realTime())
+    timed("frövalv", require("seedvault").tick, realTime())
     timed("markör", markerTick, realTime())
     timed("uppdragsvärld", questworld.tick, realTime())
     timed("uppdrag", quests.tick, realTime())
@@ -1412,6 +1413,7 @@ log("native: DLL %s", require("native").liveOn and "laddad" or "saknas, ren Lua"
 log("laddad (%s), roll %s, sparplats %s, ansluter %s", ioName, tostring(cmdRole), tostring(slot), tostring(join))
 doors.init(net, log)
 ladders.init(net, log)
+require("seedvault").init(net, log)
 questworld.init(net, log)
 quests.init(net, log, localPC)
 require("snaps").init(net, log)

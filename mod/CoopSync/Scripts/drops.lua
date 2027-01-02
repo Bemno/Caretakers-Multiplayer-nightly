@@ -704,7 +704,14 @@ local function examine(entry)
             -- and never sent (player report 7/12, placed things sometimes missing for the other).
             if M.build.claimedNear(loc) then log("modul vid ett bygge, tas som bygge och skickas inte härifrån: %s", actor:GetFullName()) return end
             local pawn = localPC().Pawn
-            if not (pawn and pawn:IsValid()) or dist(loc, pawn:K2_GetActorLocation()) > PLACED_RADIUS then return end
+            if not (pawn and pawn:IsValid()) then return end
+            local off = dist(loc, pawn:K2_GetActorLocation())
+            if off > PLACED_RADIUS then
+                -- Logged for reports of things the other never saw (20270101-225939-3698); the
+                -- world's own modules load in far off and are not the question.
+                if off < 2 * PLACED_RADIUS then log("modul %.0f cm från mig, för långt bort, skickas inte: %s", off, actor:GetFullName()) end
+                return
+            end
             entry.placed = true
         end
     end

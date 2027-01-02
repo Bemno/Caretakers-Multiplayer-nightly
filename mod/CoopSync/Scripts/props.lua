@@ -786,6 +786,7 @@ function M.arm()
             if b and not M.ownsBoat(b) then
                 local d = { child = c:GetFullName():match("%S+%s+(%S+)"), parent = p:GetFullName():match("%S+%s+(%S+)") }
                 pcall(function() d.loc, d.rot = DECK.relative(c.RootComponent, p) end)
+                pcall(function() d.loose = c:ActorHasTag(FName("Detachable")) end)
                 detached[#detached + 1] = d
             end
         end)
@@ -1510,6 +1511,7 @@ function M.takeOver(id)
         local mhull = mb and hullOf(mb)
         local okS, hullStill = pcall(function() return mhull and not mhull:IsSimulatingPhysics(FName("None")) end)
         if okS and hullStill and supported(rem.comp) then
+            pcall(function() owner:SetActorEnableCollision(true) end)
             loosen(rem.comp)
             local attached, welded = weldInto(rem.comp, mhull)
             if welded then sendWeld(rem.comp, id) else sendProp(id, rem.comp) net.send("rest", id) end
@@ -1517,8 +1519,10 @@ function M.takeOver(id)
                 tostring(attached), tostring(welded), physState(rem.comp))
             return
         end
+        -- The actor's collision first: a component's collision changed while it is off
+        -- rebuilds the body without what was welded into it, a pod's seed (meigrafd).
+        pcall(function() owner:SetActorEnableCollision(true) end)
         loosen(rem.comp)
-        pcall(function() rem.comp:GetOwner():SetActorEnableCollision(true) end)
         pcall(function() rem.comp:SetSimulatePhysics(true) end)
         pcall(function() rem.comp:WakeAllRigidBodies() end)
         if rem.throw then pcall(function() rem.comp:SetPhysicsLinearVelocity(rem.throw, false, FName("None")) end) end
@@ -1676,9 +1680,12 @@ local function reweld(d, grabbedNow)
     local actor, parent = StaticFindObject(d.child), StaticFindObject(d.parent)
     if not (alive.of(actor) and alive.of(parent)) then return end
     -- A module the game detaches is being dismantled or moved; welded back,
-    -- the recycler being dismantled shook the guest's boat (2026-11-16).
+    -- the recycler being dismantled shook the guest's boat (2026-11-16). Batteries,
+    -- canisters and human pods are modules too, but loose ones: left alone under way they
+    -- ended 90 m behind the boat (meigrafd, bench 2027-01-02, losmodul.lua). Only those
+    -- carry the game's Detachable tag.
     local mod = actor:GetComponentByClass(StaticFindObject("/Script/Voyage.VoyageModuleComponent"))
-    if alive.of(mod) then return end
+    if alive.of(mod) and not d.loose then return end
     local root = actor.RootComponent
     if not alive.of(root) then return end
     local grabbedOwner = alive.of(grabbedNow) and grabbedNow:GetOwner()

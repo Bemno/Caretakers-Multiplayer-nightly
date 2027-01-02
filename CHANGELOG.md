@@ -1,15 +1,15 @@
 # Changelog
 
-## 0.3.00-n12 — 2027-01-01
+## 0.3.00-n13 — 2027-01-02
 
-A calmer boat, and cables that stay the same for both of you. Both players need this version.
+Loose things stay on the boat, the whale is in the same place for both, and mooring lines stop tugging. Both players need this version.
 
-- Egg sacks rising from the sea no longer lift or roll the boat while player 2 is the one steering it. This is the likely cause of the "flying ship" and of the boat going wild when anchoring.
-- Stacks the other player drops on the boat are now fastened properly. Before, they could stay behind as invisible brakes, so the boat jerked or lost its speed.
-- Cables that come ready wired at places on land are no longer doubled the first time you both go there. Unplugging, moving or taking one should now show for both.
-- Mounted cables up to the game's own 50 m now reach the other player, and removing a long one removes it for both.
-- Mounted cables and junction boxes the other player built still work after you have travelled far away and come back.
-- Tested on our bench, not yet by two players in a real game. If something looks wrong: Esc > Report a multiplayer bug.
+- Fix: pods, batteries and canisters knocked loose on a boat the other player steers are put back in place instead of being left in the sea (found by meigrafd)
+- Fix: the whale's body is in the same place for both players, also with a mooring line in it
+- Fix: the copy of the other player's mooring line no longer pulls at the boat (found by meigrafd)
+- New: seed vaults open and close for both players (found by meigrafd)
+- A pod picked up from the other player should keep its seed (found by meigrafd, please test)
+- Bug reports now show when a module you placed was too far away to be sent
 
 ## 0.2.99 — 2026-12-28
 

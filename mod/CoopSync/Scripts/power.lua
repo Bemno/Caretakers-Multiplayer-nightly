@@ -504,8 +504,28 @@ function M.intoCopy(c)
     return false
 end
 
+-- The game pulls by the count of segments, not by CableLength (meigrafd 2027-01-01), and
+-- reels our copy in by itself: it was stretched 128 cm when the owner's was 22 (bench
+-- 2027-01-02, linkraft.lua). Strength 0 lets go entirely (lindrag.lua).
+M.LINE_STRENGTH = 1000000000
+M.LINE_SEGMENTS = 300       -- the game adds no more
+function M.linePulls(c, on, len)
+    local max = on and M.LINE_STRENGTH or 0
+    if c.CableStrengthMax ~= max then c.CableStrengthMax = max end
+    if not (on and len) then return end
+    local per = (c.CableSegmentLength or 0) * (c.SegmentLengthScale or 1)
+    if per <= 0 then return end
+    local steps = math.min(math.floor(len / per + 0.5), M.LINE_SEGMENTS) - c.Cable.NumSegments
+    if steps ~= 0 then c:AddSegments(0, steps) end
+end
+
 local function mooringLength(c, len)
-    if weMoveBoat() and not M.intoCopy(c) then c.Cable.CableLength = len return end
+    if weMoveBoat() and not M.intoCopy(c) then
+        M.linePulls(c, true, len)
+        c.Cable.CableLength = len
+        return
+    end
+    M.linePulls(c, false)
     local a, b = c.SphereA:K2_GetComponentLocation(), c.SphereB:K2_GetComponentLocation()
     local span = math.sqrt((a.X - b.X) ^ 2 + (a.Y - b.Y) ^ 2 + (a.Z - b.Z) ^ 2)
     c.Cable.CableLength = math.max(len, span + MOORING_SLACK)
@@ -551,6 +571,8 @@ local function keepMooringCopies()
             noteEmptied(a, b)
             c:K2_DestroyActor()
             log("förtöjning %s: urkopplad här, kopian borttagen", path:match("[^.]+$"))
+        elseif okP and (a == "-" or b == "-") then
+            pcall(M.linePulls, c, true)
         elseif c and c:IsValid() then
             pcall(mooringLength, c, len)
         else
